@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RehabBoard AI</title>
 <link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="theme-color" content="#0d4c9c">
 </head>
 <body>
 <div class="app">
@@ -22,6 +26,8 @@
       <a data-view="settings"><i>⚙️</i>Cài đặt</a>
     </nav>
     <div class="side-foot">
+      <button class="btn install hidden" id="btnInstall" title="Cài RehabBoard như một ứng dụng trên máy — mở được cả khi không có mạng">⬇ Cài ứng dụng</button>
+      <div id="offline" class="offline hidden" title="Không có Internet: vẫn kết nối board, tập và lưu kết quả bình thường. Trợ lý AI cần Internet.">📴 Ngoại tuyến — vẫn tập được</div>
       <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Đang kết nối…</span></div>
       <div class="quote">“Phục hồi hôm nay — kiến tạo ngày mai”</div>
     </div>

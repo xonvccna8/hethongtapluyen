@@ -299,3 +299,7 @@ select:focus, input:focus, textarea:focus { outline: 2px solid #9cc4f5; border-c
 .game-led.unused { opacity: .25; filter: grayscale(1); }
 .game-led.decoy::after { content: "đánh lừa"; position: absolute; bottom: -22px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 800; color: #e23b3b; white-space: nowrap; }
 .game-led { position: relative; }
+
+/* ---------- dùng không cần mạng (PWA) ---------- */
+.offline { background: #fff3e0; color: #b25b00; font-size: 12.5px; font-weight: 700; border-radius: 10px; padding: 7px 10px; margin-bottom: 8px; text-align: center; }
+.btn.install { width: 100%; margin-bottom: 8px; background: linear-gradient(135deg, #2f8cf0, #33c48d); color: #fff; border: 0; }

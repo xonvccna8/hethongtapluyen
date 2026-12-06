@@ -16,6 +16,12 @@ Board ESP32-S3 ──Bluetooth / USB──> Trình duyệt (Chrome/Edge) ──H
 4. Thêm người tập, bấm **⟲ Đặt 0 lực**, rồi vào **Luyện tập**.
 5. Vào **Cài đặt** nhập **Mã truy cập AI**, sau đó dùng **Trợ lý AI**.
 
+## Dùng không cần mạng
+- Mở trang Vercel **một lần khi có mạng**: `sw.js` (service worker) lưu toàn bộ giao diện vào máy. Sau đó mất mạng vẫn mở được trang, nối board bằng Bluetooth/USB, tập và lưu kết quả (dữ liệu nằm trong trình duyệt).
+- Bấm **⬇ Cài ứng dụng** (góc dưới thanh bên trái, Chrome/Edge) để cài như một app: có biểu tượng trên màn hình chính / menu Start.
+- Khi mất mạng web hiện **📴 Ngoại tuyến**. Chỉ **Trợ lý AI** cần Internet; có mạng lại thì bấm phân tích như thường.
+- Có mạng thì web luôn lấy bản mới nhất từ Vercel (bản lưu tự cập nhật). Đổi danh sách file cần lưu thì sửa `FILES` và tăng `CACHE` trong `sw.js`.
+
 ## Cá nhân hoá (file `adapt.js`)
 Toàn bộ chạy trên trình duyệt, không cần máy chủ.
 

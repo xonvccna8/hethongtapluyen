@@ -1,0 +1,15 @@
+{
+  "name": "RehabBoard AI — Phục hồi bàn tay",
+  "short_name": "RehabBoard",
+  "description": "Hệ thống AI phục hồi bàn tay theo mô-đun. Tập luyện và lưu kết quả được cả khi không có mạng.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eaf3fc",
+  "theme_color": "#0d4c9c",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

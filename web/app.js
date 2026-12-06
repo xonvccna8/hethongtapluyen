@@ -63,6 +63,7 @@ function patientContext(pid, limit) {
 
 /** gọi hàm AI trên Vercel (giữ OpenAI API key bên máy chủ) */
 async function aiCall(body) {
+  if (!navigator.onLine) throw new Error("Đang ngoại tuyến — Trợ lý AI cần Internet. Bạn vẫn tập và lưu kết quả bình thường; có mạng lại thì bấm phân tích.");
   let r;
   try {
     r = await fetch("/api/ai", { method: "POST", headers: { "Content-Type": "application/json", "X-AI-Code": SETTINGS.ai_code || "" }, body: JSON.stringify(body) });
@@ -1242,6 +1243,20 @@ $$(".btn-ble").forEach((b) => b.addEventListener("click", () => BOARD.connectBLE
 $$(".btn-usb").forEach((b) => b.addEventListener("click", () => BOARD.connectUSB()));
 $$(".btn-disconnect").forEach((b) => b.addEventListener("click", () => BOARD.disconnect()));
 if (!navigator.bluetooth) $$(".btn-ble").forEach((b) => (b.title = "Trình duyệt không hỗ trợ Web Bluetooth — dùng Chrome/Edge"));
+
+// ------------------------------------------------------------------ dùng không cần mạng (PWA)
+// sw.js lưu giao diện vào máy; hồ sơ & buổi tập vốn đã nằm trong localStorage, Bluetooth/USB không cần Internet.
+if ("serviceWorker" in navigator && /^https:|^http:\/\/localhost/.test(location.href)) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e)));
+}
+function renderOnline() { $("#offline").classList.toggle("hidden", navigator.onLine); }
+window.addEventListener("online", () => { renderOnline(); toast("🌐 Đã có mạng lại — Trợ lý AI dùng được"); });
+window.addEventListener("offline", () => { renderOnline(); toast("📴 Mất mạng — vẫn kết nối board, tập và lưu kết quả bình thường. Trợ lý AI cần Internet.", 6000); });
+renderOnline();
+let installEv = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEv = e; $("#btnInstall").classList.remove("hidden"); });
+window.addEventListener("appinstalled", () => { installEv = null; $("#btnInstall").classList.add("hidden"); toast("✔ Đã cài RehabBoard — mở từ màn hình chính / menu Start, dùng được cả khi không có mạng", 6000); });
+$("#btnInstall").addEventListener("click", async () => { if (!installEv) return; installEv.prompt(); await installEv.userChoice; installEv = null; $("#btnInstall").classList.add("hidden"); });
 
 async function init() {
   S.status = { connected: false, message: "Chưa kết nối board — bấm 🔵 Bluetooth hoặc 🔌 USB" };
