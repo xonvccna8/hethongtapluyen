@@ -2,7 +2,7 @@
 // Biến môi trường trên Vercel (Project → Settings → Environment Variables):
 //   OPENAI_API_KEY   khoá OpenAI (bắt buộc)
 //   AI_ACCESS_CODE   mã truy cập AI — web phải gửi đúng mã này (để người lạ không dùng hết tiền API)
-//   OPENAI_MODEL     tuỳ chọn, mặc định gpt-5.5-mini
+//   OPENAI_MODEL     tuỳ chọn, mặc định gpt-5.4-mini
 // Web gửi: POST /api/ai  header X-AI-Code, body { kind: "analyze" | "chat", context: {...}, messages?: [...] }
 
 const SYSTEM_PROMPT = `Bạn là trợ lý AI của hệ thống RehabBoard AI — thiết bị luyện tập phục hồi chức năng bàn tay theo mô-đun
@@ -52,7 +52,7 @@ module.exports = async (req, res) => {
 
   const key = process.env.OPENAI_API_KEY;
   const code = process.env.AI_ACCESS_CODE;
-  const model = process.env.OPENAI_MODEL || "gpt-5.5-mini";
+  const model = process.env.OPENAI_MODEL || "gpt-5.4-mini";
   if (!key || !code) return res.status(500).json({ error: "Máy chủ chưa cấu hình OPENAI_API_KEY / AI_ACCESS_CODE trên Vercel" });
   if ((req.headers["x-ai-code"] || "") !== code) return res.status(401).json({ error: "Sai hoặc chưa nhập mã truy cập AI (Cài đặt → Trợ lý AI)" });
 

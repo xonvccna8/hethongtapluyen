@@ -78,7 +78,7 @@ async function api(path, opts = {}) {
   const m = (opts.method || (opts.body !== undefined ? "POST" : "GET")).toUpperCase();
   const b = opts.body || {};
   let x;
-  if (path === "/api/status") return { ...S.status, ai_ready: !!SETTINGS.ai_code, model: S.aiModel || "gpt-5.5-mini", ...SETTINGS };
+  if (path === "/api/status") return { ...S.status, ai_ready: !!SETTINGS.ai_code, model: S.aiModel || "gpt-5.4-mini", ...SETTINGS };
   if (path === "/api/settings") {
     if (m === "GET") return clone(SETTINGS);
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (k in b) SETTINGS[k] = b[k];
@@ -1022,7 +1022,7 @@ $("#sessTable").addEventListener("click", async (e) => {
 
 // ------------------------------------------------------------------ trợ lý AI
 function renderAI() {
-  $("#aiModel").textContent = `Model: ${S.aiModel || "gpt-5.5-mini"} (cấu hình trên Vercel) · ${SETTINGS.ai_code ? "đã nhập mã truy cập AI" : "CHƯA nhập mã truy cập AI (vào Cài đặt)"}`;
+  $("#aiModel").textContent = `Model: ${S.aiModel || "gpt-5.4-mini"} (cấu hình trên Vercel) · ${SETTINGS.ai_code ? "đã nhập mã truy cập AI" : "CHƯA nhập mã truy cập AI (vào Cài đặt)"}`;
   const last = S.ai.find((r) => r.kind === "phan_tich");
   if (last && !$("#aiReport").dataset.fresh) $("#aiReport").innerHTML = `<div class="muted small">Phân tích lúc ${fmtDate(last.created)}</div>${md(last.text)}`;
   $("#aiHistory").innerHTML = S.ai.length ? S.ai.map((r) => `<details class="hist-item"><summary>${fmtDate(r.created)} · ${r.kind === "phan_tich" ? "Phân tích" : "Hỏi: " + esc((r.question || "").slice(0, 60))}</summary><div class="md">${md(r.text)}</div></details>`).join("") : `<p class="muted">Chưa có.</p>`;

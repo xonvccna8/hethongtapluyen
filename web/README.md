@@ -25,7 +25,7 @@ Vào **Project → Settings → Environment Variables**, thêm:
 |---|---|
 | `OPENAI_API_KEY` | khoá OpenAI (`sk-…`), chỉ máy chủ Vercel thấy |
 | `AI_ACCESS_CODE` | mã tự đặt; người dùng nhập mã này trong Cài đặt của web |
-| `OPENAI_MODEL` | (tuỳ chọn) mặc định `gpt-5.5-mini` |
+| `OPENAI_MODEL` | (tuỳ chọn) mặc định `gpt-5.4-mini` |
 
 Đổi biến xong phải **Redeploy** để có hiệu lực.
 
