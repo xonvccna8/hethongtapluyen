@@ -1256,6 +1256,74 @@ renderOnline();
 let installEv = null;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEv = e; $("#btnInstall").classList.remove("hidden"); });
 window.addEventListener("appinstalled", () => { installEv = null; $("#btnInstall").classList.add("hidden"); toast("✔ Đã cài RehabBoard — mở từ màn hình chính / menu Start, dùng được cả khi không có mạng", 6000); });
+// bảng "Không cần mạng": trạng thái mạng, bản lưu ngoại tuyến, việc làm được / cần mạng, dữ liệu trên máy
+const OFFLINE_FILES = ["./", "./index.html", "./style.css", "./adapt.js", "./app.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];  // giống FILES trong sw.js
+async function trangThaiNgoaiTuyen() {
+  let reg = null, n = 0, cacheName = null;
+  try { reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null; } catch { /* bỏ qua */ }
+  try {
+    cacheName = (await caches.keys()).find((k) => k.startsWith("rehabboard-")) || null;
+    if (cacheName) n = (await (await caches.open(cacheName)).keys()).length;
+  } catch { /* trình duyệt không hỗ trợ */ }
+  return { swOk: !!(reg && reg.active), n, cacheName, ready: !!(reg && reg.active) && n >= OFFLINE_FILES.length };
+}
+async function moBangNgoaiTuyen() {
+  const dlg = $("#offlineDlg"), body = $("#offBody");
+  dlg.classList.remove("hidden");
+  body.innerHTML = `<p><span class="spin"></span>Đang kiểm tra…</p>`;
+  const st = await trangThaiNgoaiTuyen(), online = navigator.onLine;
+  const nP = DB.patients.length, nS = DB.sessions.length;
+  const luuOk = st.ready
+    ? `<div class="off-state ok">✔ Web <b>đã lưu sẵn trên máy này</b> (${st.n} tệp) — mất mạng vẫn mở và dùng được.</div>`
+    : !("serviceWorker" in navigator)
+      ? `<div class="off-state bad">✘ Trình duyệt này không hỗ trợ dùng ngoại tuyến. Hãy dùng Chrome hoặc Edge.</div>`
+      : `<div class="off-state bad">⚠ Web <b>chưa lưu xong</b> trên máy này (${st.n}/${OFFLINE_FILES.length} tệp). ${online ? "Bấm <b>Lưu bản ngoại tuyến</b> bên dưới." : "Cần mở trang một lần khi có mạng."}</div>`;
+  body.innerHTML = `
+    <div class="off-state ${online ? "ok" : "warn"}">${online ? "🌐 Đang <b>có mạng</b>." : "📴 Đang <b>mất mạng</b> — vẫn tập bình thường."}</div>
+    ${luuOk}
+    <div class="off-cols">
+      <div><h4>✔ Dùng được khi mất mạng</h4><ul>
+        <li>Mở web / ứng dụng đã cài</li>
+        <li>Nối board qua 🔵 Bluetooth hoặc 🔌 USB</li>
+        <li>Tập đủ 6 bài, tập theo kế hoạch 20 phút</li>
+        <li>Lưu kết quả, xem Tổng quan &amp; Tiến triển</li>
+        <li>Xếp nhóm K-means, tự chỉnh mức khó, nhận định tự động</li>
+        <li>Thêm / sửa người tập, sao lưu &amp; khôi phục</li>
+      </ul></div>
+      <div><h4>✘ Cần có mạng</h4><ul>
+        <li>Trợ lý AI: <b>Phân tích bằng AI</b> và hỏi đáp</li>
+        <li>Lần đầu mở web trên một máy mới</li>
+        <li>Nhận bản web mới nhất</li>
+      </ul><p class="muted small">Kết quả tập khi mất mạng vẫn được lưu; có mạng lại thì vào Trợ lý AI để phân tích.</p></div>
+    </div>
+    <p class="small">💾 Dữ liệu trên máy này: <b>${nP}</b> người tập · <b>${nS}</b> buổi tập. Dữ liệu nằm trong trình duyệt, không mất khi mất mạng — nhưng nên <b>Sao lưu</b> trong Cài đặt thường xuyên.</p>
+    <div class="form-btns">
+      <button class="btn primary" id="offRefresh" ${online ? "" : "disabled title='Cần có mạng'"}>⟳ Lưu bản ngoại tuyến mới nhất</button>
+      ${installEv ? `<button class="btn ghost" id="offInstall">⬇ Cài ứng dụng</button>` : ""}
+    </div>`;
+}
+async function luuBanNgoaiTuyen() {
+  const b = $("#offRefresh"); if (b) { b.disabled = true; b.textContent = "Đang lưu…"; }
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await reg.update().catch(() => {});
+    await navigator.serviceWorker.ready;
+    const name = (await caches.keys()).find((k) => k.startsWith("rehabboard-")) || "rehabboard-v1";
+    await (await caches.open(name)).addAll(OFFLINE_FILES.map((f) => new Request(f, { cache: "reload" })));
+    toast("✔ Đã lưu bản ngoại tuyến mới nhất — mất mạng vẫn dùng được", 4000);
+  } catch (err) { toast("Không lưu được: " + err.message, 5000); }
+  moBangNgoaiTuyen();
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-offline-info]")) { moBangNgoaiTuyen(); return; }
+  if (e.target.closest("#offRefresh")) { luuBanNgoaiTuyen(); return; }
+  if (e.target.closest("#offInstall")) { $("#btnInstall").click(); $("#offlineDlg").classList.add("hidden"); return; }
+  if (e.target.closest("#offClose") || e.target.id === "offlineDlg") $("#offlineDlg").classList.add("hidden");
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#offlineDlg").classList.add("hidden"); });
+window.addEventListener("online", () => { if (!$("#offlineDlg").classList.contains("hidden")) moBangNgoaiTuyen(); });
+window.addEventListener("offline", () => { if (!$("#offlineDlg").classList.contains("hidden")) moBangNgoaiTuyen(); });
+
 $("#btnInstall").addEventListener("click", async () => { if (!installEv) return; installEv.prompt(); await installEv.userChoice; installEv = null; $("#btnInstall").classList.add("hidden"); });
 
 async function init() {
