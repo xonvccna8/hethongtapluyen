@@ -65,10 +65,10 @@ async function aiCall(body) {
   let r;
   try {
     r = await fetch("/api/ai", { method: "POST", headers: { "Content-Type": "application/json", "X-AI-Code": SETTINGS.ai_code || "" }, body: JSON.stringify(body) });
-  } catch { throw new Error("Không gọi được trợ lý AI (kiểm tra Internet)"); }
+  } catch { throw new Error("Không gọi được công nghệ AI (kiểm tra Internet)"); }
   let data = null;
   try { data = await r.json(); } catch { /* bỏ qua */ }
-  if (r.status === 404) throw new Error("Trợ lý AI chỉ chạy trên trang Vercel (hàm /api/ai)");
+  if (r.status === 404) throw new Error("Công nghệ AI chỉ chạy trên trang Vercel (hàm /api/ai)");
   if (!r.ok) throw new Error((data && data.error) || `Lỗi AI ${r.status}`);
   return data;
 }
@@ -232,6 +232,7 @@ const BOARD = {
   onEvent(ev) {
     S.evListeners.forEach((fn) => fn(ev));
     if (ev.ev === "tare" && ev.state === "done") toast("✔ Đã đặt 0 cho 6 load cell");
+    if (ev.ev === "stuck") toast(`⚠ Nút game ${ev.i} (GPIO${ev.pin}) đang báo NHẤN sẵn — kiểm tra dây nút chạm GND / nút kẹt. Game sẽ không nhận nút này.`, 8000);
     if (ev.ev === "ble_off") toast("Board đang TẮT Bluetooth do sụt áp nguồn — dùng cáp USB hoặc sửa nguồn (xem hướng dẫn)", 7000);
   },
 
@@ -527,7 +528,7 @@ function renderOverview() {
   $("#todayList").innerHTML = ACTIVE_EX.map((k) => `<li><span class="${doneToday.has(k) ? "ok" : "no"}">${doneToday.has(k) ? "✔" : "○"}</span>${EX[k].ico} ${EX[k].title}</li>`).join("");
 
   const lastAI = S.ai.find((r) => r.kind === "phan_tich");
-  $("#aiLast").innerHTML = lastAI ? `<div class="muted small">${fmtDate(lastAI.created)} · ${esc(lastAI.model)}</div>${md(lastAI.text)}` : `Chưa có phân tích. Vào <a data-goto="ai">Trợ lý AI</a> để phân tích.`;
+  $("#aiLast").innerHTML = lastAI ? `<div class="muted small">${fmtDate(lastAI.created)} · ${esc(lastAI.model)}</div>${md(lastAI.text)}` : `Chưa có phân tích. Vào <a data-goto="ai">Công nghệ AI</a> để phân tích.`;
 }
 
 // ------------------------------------------------------------------ bài tập
@@ -621,7 +622,7 @@ async function runAll() {
       RUN.done = true;
     }
   }
-  toast("🎉 Xong cả 6 bài! Vào Trợ lý AI để nhận lời khuyên.", 5000);
+  toast("🎉 Xong cả 6 bài! Vào Công nghệ AI để nhận lời khuyên.", 5000);
 }
 $$(".btn-runall").forEach((b) => b.addEventListener("click", (e) => { e.currentTarget.blur(); runAll(); }));
 
@@ -1042,7 +1043,7 @@ $("#btnAnalyze").addEventListener("click", async () => {
 });
 function renderChat() {
   const log = S.chat[S.pid] || [];
-  $("#chatLog").innerHTML = log.length ? log.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${m.role === "user" ? esc(m.content) : `<div class="md">${md(m.content)}</div>`}</div>`).join("") : `<p class="muted small">Hỏi trợ lý về kết quả tập, ngón yếu, cách tập tại nhà…</p>`;
+  $("#chatLog").innerHTML = log.length ? log.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${m.role === "user" ? esc(m.content) : `<div class="md">${md(m.content)}</div>`}</div>`).join("") : `<p class="muted small">Hỏi công nghệ AI về kết quả tập, ngón yếu, cách tập tại nhà…</p>`;
   $("#chatLog").scrollTop = 1e9;
 }
 async function sendChat(text) {

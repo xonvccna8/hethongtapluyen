@@ -17,7 +17,7 @@
       <a data-view="overview" class="active"><i>🏠</i>Tổng quan</a>
       <a data-view="train"><i>🏋️</i>Luyện tập</a>
       <a data-view="progress"><i>📈</i>Tiến triển</a>
-      <a data-view="ai"><i>🤖</i>Trợ lý AI</a>
+      <a data-view="ai"><i>🤖</i>Công nghệ AI</a>
       <a data-view="patients"><i>👤</i>Người tập</a>
       <a data-view="settings"><i>⚙️</i>Cài đặt</a>
     </nav>
@@ -52,7 +52,7 @@
           <li id="stBoard">Kết nối board: bật board, bấm <b>🔵 Bluetooth</b> (hoặc <b>🔌 USB</b> nếu cắm cáp) ở góc trên.</li>
           <li id="stPatient">Thêm hồ sơ người tập (họ tên, tay tập, tình trạng).</li>
           <li>Bấm <b>⟲ Đặt 0 lực</b> khi không chạm vào phím, rồi vào <b>Luyện tập</b> làm lần lượt 6 bài.</li>
-          <li>Vào <b>Trợ lý AI</b> để ChatGPT phân tích và gợi ý kế hoạch tập.</li>
+          <li>Vào <b>Công nghệ AI</b> để ChatGPT phân tích và gợi ý kế hoạch tập.</li>
         </ol>
         <button class="btn primary" data-goto="patients" id="welcomeBtn">+ Thêm người tập</button>
       </div>
@@ -98,7 +98,7 @@
         </div>
         <div class="card ai-mini">
           <h3>🤖 Lời khuyên AI gần nhất</h3>
-          <div id="aiLast" class="md muted">Chưa có phân tích. Vào <a data-goto="ai">Trợ lý AI</a> để phân tích.</div>
+          <div id="aiLast" class="md muted">Chưa có phân tích. Vào <a data-goto="ai">Công nghệ AI</a> để phân tích.</div>
         </div>
       </div>
     </section>
@@ -157,7 +157,7 @@
           <p class="disclaimer">⚠ Lời khuyên của AI chỉ để tham khảo, không thay thế chỉ định của bác sĩ / kỹ thuật viên phục hồi chức năng. Dừng tập nếu đau, tê hoặc sưng tăng.</p>
         </div>
         <div class="card chat-card">
-          <h3>Hỏi đáp với trợ lý</h3>
+          <h3>Hỏi đáp với công nghệ AI</h3>
           <div id="chatLog" class="chat-log"></div>
           <div class="chips">
             <button class="chip">Ngón nào của tôi yếu nhất?</button>
@@ -215,7 +215,7 @@
           </div>
         </div>
         <div class="card">
-          <h3>Trợ lý AI (ChatGPT)</h3>
+          <h3>Công nghệ AI (ChatGPT)</h3>
           <div class="form">
             <label>Mã truy cập AI<input id="setCode" type="password" autocomplete="off" placeholder="mã do người quản lý đặt trên Vercel"></label>
             <p class="muted small">OpenAI API key và model (mặc định <code>gpt-5.5-mini</code>) nằm trong biến môi trường của dự án Vercel, không lưu trên máy này. Mã truy cập để người lạ không dùng hết tiền API.</p>
