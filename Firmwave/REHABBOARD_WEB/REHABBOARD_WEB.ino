@@ -52,8 +52,10 @@ const int BUZZER_PIN = 19;
 const int S1_PIN = 10;
 
 const int NUM_GAME = 4;
-const int GAME_BTN[NUM_GAME] = {45, 0, 35, 36};
-const int GAME_LED[NUM_GAME] = {20, 21, 47, 48};
+// Xếp theo SỐ IN TRÊN BOARD (1..4) để board, màn TFT và web cùng một số (sửa 06/12/2026).
+// Thứ tự cũ {45,0,35,36} / {20,21,47,48} làm lệch: board 2 -> web 4, board 3 -> web 2, board 4 -> web 3.
+const int GAME_BTN[NUM_GAME] = {45, 36, 0, 35};
+const int GAME_LED[NUM_GAME] = {20, 48, 21, 47};
 const uint16_t GAME_COLOR[NUM_GAME] = {ILI9341_YELLOW, ILI9341_BLUE, ILI9341_RED, ILI9341_GREEN};
 
 // ---------------- Cấu hình ----------------
