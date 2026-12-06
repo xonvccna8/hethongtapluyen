@@ -66,13 +66,14 @@
           <p class="muted small" id="handNote">Làm bài “Nhấn từng ngón” để có hồ sơ bàn tay.</p>
         </div>
         <div class="card score-card">
-          <h3>Hand Recovery Score</h3>
+          <h3>Hand Recovery Score (HFI)</h3>
           <div class="score-row">
             <div class="score-big" id="scoreBig">--</div>
             <div class="score-delta" id="scoreDelta"></div>
           </div>
+          <div class="small" id="hfiTrend"></div>
           <div id="scoreTrend" class="chart small-chart"></div>
-          <p class="muted small">Điểm 0–100, trung bình điểm mới nhất của từng bài tập theo ngày.</p>
+          <p class="muted small">HFI 0–100 = tổng có trọng số điểm mới nhất của 6 mô-đun; làm mượt EWMA, xu hướng tính bằng hồi quy tuyến tính.</p>
         </div>
         <div class="card today-card">
           <h3>Bài tập hôm nay</h3>
@@ -95,6 +96,18 @@
             <button class="btn ghost" id="btnLedTest">💡 Thử LED</button>
             <button class="btn ghost" data-cmd="ENC0">↺ Núm về 0</button>
           </div>
+        </div>
+        <div class="card adapt-card">
+          <h3>🧠 Cá nhân hoá — nhóm &amp; mức khó</h3>
+          <div id="adaptBox"></div>
+        </div>
+        <div class="card plan-card">
+          <h3>📋 Kế hoạch buổi tập 20 phút</h3>
+          <div id="planBox"></div>
+        </div>
+        <div class="card insight-card">
+          <h3>🔎 Nhận định tự động</h3>
+          <div id="insightBox"></div>
         </div>
         <div class="card ai-mini">
           <h3>🤖 Lời khuyên AI gần nhất</h3>
@@ -120,6 +133,7 @@
         <div class="runner-body">
           <div class="stage" id="rStage"></div>
           <div class="runner-side">
+            <div class="lvl" id="rLevel"></div>
             <div class="phase" id="rPhase">Sẵn sàng</div>
             <div class="count" id="rCount"></div>
             <div class="progress"><div id="rProg"></div></div>
@@ -136,7 +150,8 @@
     <!-- TIẾN TRIỂN -->
     <section id="view-progress" class="view">
       <div class="grid g-2">
-        <div class="card"><h3>Hand Recovery Score theo ngày</h3><div id="chOverall" class="chart"></div></div>
+        <div class="card"><h3>Hand Recovery Score (HFI) theo ngày</h3><div id="chOverall" class="chart"></div><p class="small" id="hfiNote"></p></div>
+        <div class="card"><h3>Mức khó L (1–10) từng bài</h3><div id="chLevel" class="chart"></div><p class="muted small">Sau mỗi khối 5 lượt: đạt &gt; 85% → tăng 1 mức; &lt; 60% → giảm 1 mức; mỏi (FI &gt; 25%) → nghỉ 60 s, giảm 1 mức.</p></div>
         <div class="card"><h3>Điểm từng bài tập</h3><div id="chEx" class="chart"></div></div>
         <div class="card"><h3>Lực từng ngón (đỉnh mỗi buổi) <small id="unitNote"></small></h3><div id="chFingers" class="chart"></div></div>
         <div class="card"><h3>Phản xạ (ms) & bóp tay</h3><div id="chReact" class="chart"></div></div>
@@ -252,6 +267,7 @@
   </main>
 </div>
 <div id="toast" class="toast"></div>
+<script src="adapt.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

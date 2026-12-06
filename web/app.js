@@ -57,6 +57,7 @@ function patientContext(pid, limit) {
     nguoi_tap: { ten: p.name, nam_sinh: p.birth_year, gioi_tinh: p.gender, tay_tap: p.hand === "trai" ? "trái" : "phải", chan_doan: p.diagnosis, ghi_chu: p.notes },
     don_vi_luc: allCalibrated() ? "kg" : "tương đối (số đếm HX711 / 1000, chưa hiệu chuẩn)",
     buoi_tap: ss.map((s) => ({ bai_tap: s.exercise, ngay: fmtDate(s.started) + "/" + new Date(s.started * 1000).getFullYear(), diem: s.score, so_lieu: s.metrics })),
+    ca_nhan_hoa: boiCanhCaNhanHoa(pid),
   };
 }
 
@@ -458,9 +459,9 @@ function dailyScores(sessions) {
   const out = [];
   for (const d of days) {
     const upto = sessions.filter((s) => dayKey(s.started) <= d);
-    const lat = latestByEx(upto), vals = Object.values(lat).map((s) => s.score);
+    const hfi = tinhHFI(latestByEx(upto));  // HFI = Σ wᵢ·sᵢ (điểm mới nhất của từng bài tới ngày d)
     const ts = Math.max(...sessions.filter((s) => dayKey(s.started) === d).map((s) => s.started));
-    if (vals.length) out.push({ x: ts, y: Math.round(avg(vals)), day: d });
+    if (hfi != null) out.push({ x: ts, y: Math.round(hfi), day: d });
   }
   return out;
 }
@@ -519,6 +520,7 @@ function renderOverview() {
   const dEl = $("#scoreDelta");
   if (cur != null && prev != null) { const d = cur - prev; dEl.textContent = `${d >= 0 ? "▲ +" : "▼ "}${d} điểm`; dEl.className = "score-delta" + (d < 0 ? " neg" : ""); } else { dEl.textContent = ""; }
   lineChart($("#scoreTrend"), [{ name: "Điểm", color: "#1e6fd9", points: daily.slice(-14) }], { ymin: 0, ymax: 100, w: 320, h: 150, area: true, empty: "Tập ít nhất 1 bài để có điểm." });
+  renderXuHuong(); renderCaNhanHoa(); renderKeHoach(); renderNhanDinh();
 
   const today = dayKey(Date.now() / 1000);
   const doneToday = new Set(ss.filter((s) => dayKey(s.started) === today).map((s) => s.exercise));
@@ -539,7 +541,7 @@ function renderExGrid() {
       <div class="ex-num">${e.n}</div><div class="ex-ico">${e.ico}</div>
       <h4>${e.title}</h4><p>${e.desc}</p>
       ${e.disabled ? `<span class="badge">Chưa có cảm biến</span>` :
-      `<div class="ex-last">${lat[e.key] ? `Lần gần nhất: <b>${Math.round(lat[e.key].score)}</b> điểm · ${fmtDate(lat[e.key].started)}` : "Chưa tập"}</div>`}
+      `<div class="ex-last">${lat[e.key] ? `Lần gần nhất: <b>${Math.round(lat[e.key].score)}</b> điểm · ${fmtDate(lat[e.key].started)}` : "Chưa tập"}</div><div class="ex-last">Mức khó <b>L${mucHienTai(e.key)}</b>/10${daXepNhom() ? "" : " (đánh giá)"}</div>`}
     </div>`).join("");
 }
 $("#exGrid").addEventListener("click", (e) => {
@@ -565,6 +567,7 @@ function openRunner(ex) {
   $("#rProg").style.width = "0";
   $("#rStart").disabled = false; $("#rStop").disabled = true;
   RUN = { ex, abort: false, done: true, draw: null };
+  { const L = mucHienTai(ex.key); $("#rLevel").innerHTML = `<b>Mức L${L}/10</b>${daXepNhom() ? "" : " · đánh giá ban đầu"}<br><span class="small">${esc(moTaThongSo(ex.key, thongSo(ex.key, L)))}</span>`; }
   RUNNERS[ex.key].stage();
   RUN.draw = RUNNERS[ex.key].draw || null;
   r.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -622,9 +625,48 @@ async function runAll() {
       RUN.done = true;
     }
   }
+  // Bước 1: lượt đủ 6 mô-đun đầu tiên -> K-means xếp nhóm A/B/C, đặt mức khó khởi đầu
+  if (!daXepNhom()) {
+    try { const g = xepNhom(); toast(`🧠 Đã xếp NHÓM ${g.group} (K-means) · mức khó khởi đầu L${g.L0}. Vào Trợ lý AI để nhận lời khuyên.`, 7000); await refreshPatientData(); return; }
+    catch (err) { toast(err.message, 5000); }
+  }
   toast("🎉 Xong cả 6 bài! Vào Trợ lý AI để nhận lời khuyên.", 5000);
 }
 $$(".btn-runall").forEach((b) => b.addEventListener("click", (e) => { e.currentTarget.blur(); runAll(); }));
+
+/** Bước 3: tập theo kế hoạch 20 phút — bài thiếu hụt nhiều làm trước và lặp lại tới khi hết phần thời gian của bài */
+async function runPlan() {
+  if (!readyToTrain()) return;
+  if (RUN && !RUN.done) return toast("Đang có bài tập chạy");
+  const kh = keHoach(); if (!kh) return toast("Tập ít nhất 1 bài để có kế hoạch");
+  const list = kh.filter((x) => x.phut >= 0.5);
+  if (!confirm(`Tập theo kế hoạch ${THOI_LUONG_BUOI} phút:\n${list.map((x) => `• ${EX[x.key].title}: ${x.phut} phút`).join("\n")}\n\nMỗi bài lặp lại tới khi hết phần thời gian của bài (ít nhất 1 lần). Bấm ■ Dừng bất cứ lúc nào.`)) return;
+  show("train");
+  for (let k = 0; k < list.length; k++) {
+    const key = list[k].key, budget = list[k].phut * 60, t0 = Date.now();
+    let lan = 0;
+    do {
+      openRunner(EX[key]);
+      $("#rTag").textContent = `KẾ HOẠCH · BÀI ${k + 1}/${list.length} · ${EX[key].title.toUpperCase()} · LẦN ${++lan} · ${list[k].phut} PHÚT`;
+      if (!(await runExercise())) { toast("Đã dừng buổi tập. Các lần làm xong vẫn được lưu."); return; }
+      if ((Date.now() - t0) / 1000 >= budget && k === list.length - 1) break;
+      RUN = { ex: EX[key], abort: false, done: false };
+      $("#rStop").disabled = false;
+      const conLai = (Date.now() - t0) / 1000 < budget;
+      const next = conLai ? EX[key] : EX[list[k + 1].key];
+      try { await phase(`Nghỉ — tiếp: ${next.ico} ${next.title}`, 8); } catch { $("#rStop").disabled = true; RUN.done = true; toast("Đã dừng buổi tập. Các lần làm xong vẫn được lưu."); return; }
+      RUN.done = true;
+    } while ((Date.now() - t0) / 1000 < budget);
+  }
+  toast(`🎉 Xong buổi tập ${THOI_LUONG_BUOI} phút theo kế hoạch!`, 5000);
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("#btnRunPlan")) { runPlan(); return; }
+  if (e.target.closest("#btnRegroup")) {
+    if (daXepNhom() && !confirm("Xếp nhóm lại bằng K-means theo điểm mới nhất của 6 bài?\nMức khó của cả 6 bài sẽ đặt lại theo nhóm mới.")) return;
+    try { const g = xepNhom(); toast(`🧠 Nhóm ${g.group} · mức khó khởi đầu L${g.L0}`, 5000); await refreshPatientData(); } catch (err) { toast(err.message, 5000); }
+  }
+});
 
 function setPhase(t) { $("#rPhase").textContent = t; }
 function setProg(f) { $("#rProg").style.width = `${clamp(f, 0, 1) * 100}%`; }
@@ -667,9 +709,10 @@ async function finish(ex, res) {
   cmd("BEEP 120");
   const box = $("#rResult");
   box.classList.remove("hidden");
-  box.innerHTML = `<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap"><div class="rs-score">${res.score} điểm</div><div class="muted">${esc(res.summary)}</div></div>${res.table}`;
+  box.innerHTML = `<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap"><div class="rs-score">${res.score} điểm</div><div class="muted">${esc(res.summary)}</div></div>${res.table}${bangKhoi(res.metrics.adapt)}`;
   try {
     await api("/api/sessions", { body: { patient_id: S.pid, exercise: ex.key, started: RUN.t0, ended: Date.now() / 1000, score: res.score, metrics: res.metrics } });
+    luuMuc(ex.key, res.metrics.adapt);  // Bước 2: mức khó mới dùng cho lần tập sau
     box.insertAdjacentHTML("beforeend", `<p class="small ok-line">✔ Đã lưu vào hồ sơ của <b>${esc(S.patients.find((p) => p.id === S.pid)?.name || "")}</b>. <a data-goto="ai">Nhờ AI phân tích →</a></p>`);
     await refreshPatientData();
     return true;
@@ -680,19 +723,20 @@ const RUNNERS = {
   // ---------------- 1. nhấn từng ngón
   finger: {
     reps: 2,
-    howto() { return "Đặt bàn tay lên 5 phím. Khi ngón được tô màu, nhấn ngón đó MẠNH NHẤT có thể và giữ 3 giây, các ngón khác thả lỏng. Mỗi ngón 2 lần."; },
+    howto() { const P = xemTruoc("finger"); return `Đặt bàn tay lên 5 phím. Khi ngón được tô màu, nhấn ngón đó vượt VẠCH ĐỎ (${Math.round(P.pct)}% lực tối đa của ngón) và giữ ${P.hold} giây, các ngón khác thả lỏng. Mỗi ngón 2 lần = 10 lượt; sau mỗi 5 lượt web tự chỉnh mức khó.`; },
     stage() {
       const names = fingerNames();
       $("#rStage").innerHTML = `<div class="st-fingers">${[0, 1, 2, 3, 4].map((i) => `<div class="st-f" id="sf${i}"><div class="col"><div></div><span class="tline"></span></div><span>${names[i].replace("Ngón ", "")}</span><span class="muted small" id="sfv${i}">0</span></div>`).join("")}<div class="st-f"><div class="col"><div style="background:#cfe7d2"></div></div><span>Bóp tay</span><span class="muted small">—</span></div></div><div class="st-big" id="sfMsg"></div>`;
       RUN.target = -1;
+      RUN.fMax = [0, 1, 2, 3, 4].map((i) => lucToiDa(i));
+      RUN.fGoal = RUN.fMax.map((m) => (xemTruoc("finger").pct / 100) * m);
     },
     draw() {
       const f = S.frame; if (!f || !$("#sf0")) return;
-      const tf = S.settings?.target_finger_counts || 8000;
       for (let i = 0; i < 5; i++) {
-        const v = shown(forceOf(f, i));
-        $(`#sf${i} .col div`).style.height = `${clamp((v / (tf * 1.3)) * 100, 0, 100)}%`;
-        $(`#sf${i} .tline`).style.bottom = `${(1 / 1.3) * 100}%`;
+        const v = shown(forceOf(f, i)), full = (RUN.fMax?.[i] || 8000) * 1.15;
+        $(`#sf${i} .col div`).style.height = `${clamp((v / full) * 100, 0, 100)}%`;
+        $(`#sf${i} .tline`).style.bottom = `${clamp(((RUN.fGoal?.[i] || 0) / full) * 100, 0, 100)}%`;
         $(`#sfv${i}`).textContent = fmtForce(v, i);
         $(`#sf${i}`).classList.toggle("target", RUN.target === i);
       }
@@ -700,30 +744,39 @@ const RUNNERS = {
     async run() {
       const names = fingerNames(), reps = this.reps, rec = [[], [], [], [], []];
       const total = 5 * reps; let n = 0;
+      const A = batDauTheoDoi("finger"), maxF = RUN.fMax;
       await autoTare();
       for (let i = 0; i < 5; i++) {
         for (let r = 0; r < reps; r++) {
           RUN.target = i;
-          $("#sfMsg").textContent = `${names[i]} — lần ${r + 1}/${reps}`;
+          RUN.fGoal = maxF.map((m) => (A.P.pct / 100) * m);  // mức có thể đổi sau mỗi khối
+          const goal = RUN.fGoal[i];
+          $("#sfMsg").textContent = `${names[i]} — lần ${r + 1}/${reps} · vượt vạch đỏ ${fmtForce(goal, i)}`;
           await phase(`Chuẩn bị: ${names[i]}`, 2);
           if (demo()) cmd(`SIM PRESS ${i} 3000`);
           cmd("BEEP 60");
-          // chờ người tập BẮT ĐẦU nhấn (tối đa 10 s) rồi mới đếm 3 s giữ lực
-          const onset = Math.max(800, (S.settings?.target_finger_counts || 8000) * 0.1);
+          // chờ người tập BẮT ĐẦU nhấn (tối đa 10 s) rồi mới đếm thời gian giữ lực
+          const onset = Math.max(400, Math.min(800, goal * 0.6));
           let pressed = false;
           await phase(`NHẤN ${names[i].toUpperCase()} — chờ bạn nhấn`, 10, () => (pressed = forceOf(S.frame, i) >= onset));
           const samples = [];
           if (pressed) {
-            await phase(`GIỮ LỰC ${names[i].toUpperCase()}`, 3, (el) => { if (S.frame) samples.push({ el, v: [0, 1, 2, 3, 4].map((k) => forceOf(S.frame, k)) }); });
+            await phase(`GIỮ LỰC ${names[i].toUpperCase()} trên vạch đỏ`, A.P.hold, (el) => { if (S.frame) samples.push({ el, v: [0, 1, 2, 3, 4].map((k) => forceOf(S.frame, k)) }); });
           } else {
             toast(`Không thấy lực ở ${names[i]} sau 10 giây — ghi nhận lần này không có lực`, 3500);
           }
           rec[i].push(samples);
+          // lượt ĐẠT: ≥ 70% thời gian giữ (bỏ 0,5 s đầu) có lực ≥ mục tiêu của mức hiện tại
+          const mine = samples.filter((s) => s.el >= 0.5).map((s) => s.v[i]);
+          const ok = mine.length > 0 && mine.filter((v) => v >= goal).length / mine.length >= 0.7;
+          A.them(ok, mine.length ? avg(mine) / maxF[i] : 0, { ngon: i + 1 });
           RUN.target = -1;
           setProg(++n / total);
-          await phase("Thả tay, nghỉ", 1.5);
+          await phase(ok ? "✔ Đạt — thả tay, nghỉ" : "Chưa đạt vạch — thả tay, nghỉ", 1.5);
+          await A.sauLuot();
         }
       }
+      const adapt = A.ketThuc();
       const target = S.settings?.target_finger_counts || 8000;
       const fingers = rec.map((reps, i) => {
         const all = reps.flat();
@@ -743,7 +796,7 @@ const RUNNERS = {
       return {
         score,
         summary: `Ngón cần tập thêm: ${weak.name} (${weak.score} điểm)`,
-        metrics: { unit: unitLabel(), target_counts: target, reps, fingers },
+        metrics: { unit: unitLabel(), target_counts: target, reps, fingers, adapt },
         table: `<table><tr><th>Ngón</th><th>Lực đỉnh</th><th>Ổn định</th><th>Tách ngón</th><th>Điểm</th></tr>${fingers.map((f) => `<tr><td>${f.name}${f.flag ? ` <span class="flag">⚠ ${f.flag}</span>` : ""}</td><td>${fmtForce(f.peak, f.phim - 1)}</td><td>${Math.round(f.stability * 100)}%</td><td>${Math.round(f.selectivity * 100)}%</td><td><b>${f.score}</b></td></tr>`).join("")}</table>`,
       };
     },
@@ -751,49 +804,61 @@ const RUNNERS = {
 
   // ---------------- 2. bóp tay
   grip: {
-    howto() { return "Nắm tay cầm bóp. Khi có hiệu lệnh, bóp MẠNH NHẤT có thể và giữ 4 giây, rồi thả nghỉ. Làm 3 lần."; },
+    reps: 5,
+    howto() { const P = xemTruoc("grip"); return `Nắm tay cầm bóp. Khi có hiệu lệnh, bóp vượt VẠCH ĐỎ (${Math.round(P.pct)}% lực bóp tối đa) và giữ ${P.hold} giây, rồi thả nghỉ. Làm 5 lượt; xong 5 lượt web tự chỉnh mức khó.`; },
     stage() {
       $("#rStage").innerHTML = `<div style="display:flex;gap:30px;align-items:end;justify-content:center;height:270px"><div class="st-f target" style="width:120px"><div class="col" style="max-width:120px"><div id="gBar"></div><span class="tline" id="gLine"></span></div><span>Bóp tay</span></div><div><div class="st-big" id="gVal">0</div><div class="muted small" style="text-align:center">lực hiện tại</div><div class="st-big" id="gPeak" style="font-size:20px">Đỉnh: –</div></div></div>`;
       RUN.peakNow = 0;
+      RUN.gMax = lucToiDa(5);
+      RUN.gGoal = (xemTruoc("grip").pct / 100) * RUN.gMax;
     },
     draw() {
       const f = S.frame; if (!f || !$("#gBar")) return;
-      const tg = S.settings?.target_grip_counts || 60000, v = shown(forceOf(f, 5));
-      $("#gBar").style.height = `${clamp((v / (tg * 1.3)) * 100, 0, 100)}%`;
+      const full = (RUN.gMax || 60000) * 1.15, v = shown(forceOf(f, 5));
+      $("#gBar").style.height = `${clamp((v / full) * 100, 0, 100)}%`;
       $("#gBar").style.background = "linear-gradient(0deg,#2e9e46,#9ae07a)";
-      $("#gLine").style.bottom = `${(1 / 1.3) * 100}%`;
+      $("#gLine").style.bottom = `${clamp(((RUN.gGoal || 0) / full) * 100, 0, 100)}%`;
       $("#gVal").textContent = fmtForce(v, 5);
     },
     async run() {
-      const reps = 3, out = [];
+      const reps = this.reps, out = [];
+      const A = batDauTheoDoi("grip");
       await autoTare();
       for (let r = 0; r < reps; r++) {
-        await phase(`Chuẩn bị — lần ${r + 1}/${reps}`, 2);
-        if (demo()) cmd("SIM PRESS 5 4000");
+        const hold = A.P.hold, goal = (A.P.pct / 100) * RUN.gMax;
+        RUN.gGoal = goal;
+        await phase(`Chuẩn bị — lượt ${r + 1}/${reps}`, 2);
+        if (demo()) cmd(`SIM PRESS 5 ${hold * 1000 + 500}`);
         cmd("BEEP 60");
-        // chờ người tập bắt đầu bóp (tối đa 10 s) rồi mới đếm 4 s giữ lực
-        const onset = Math.max(2000, (S.settings?.target_grip_counts || 60000) * 0.08);
+        // chờ người tập bắt đầu bóp (tối đa 10 s) rồi mới đếm thời gian giữ lực
+        const onset = Math.max(1500, Math.min(4800, goal * 0.5));
         let gripped = false;
         await phase("BÓP TAY — chờ bạn bóp", 10, () => (gripped = forceOf(S.frame, 5) >= onset));
         const s = [];
-        if (gripped) await phase("BÓP MẠNH & GIỮ", 4, (el) => { if (S.frame) s.push({ el, v: forceOf(S.frame, 5) }); });
+        if (gripped) await phase(`BÓP VƯỢT VẠCH & GIỮ ${hold} s`, hold, (el) => { if (S.frame) s.push({ el, v: forceOf(S.frame, 5) }); });
         else toast("Không thấy lực bóp sau 10 giây — ghi nhận lần này không có lực", 3500);
         const peak = Math.max(0, ...s.map((x) => x.v));
         // giữ lực = lực trung bình giây cuối / lực đỉnh (giây đầu còn đang tăng lực nên không dùng làm mốc)
-        const last = avg(s.filter((x) => x.el >= 3).map((x) => x.v));
-        out.push({ peak, endurance: peak > 0 ? clamp(last / peak, 0, 1) : 0 });
+        const last = avg(s.filter((x) => x.el >= hold - 1).map((x) => x.v));
+        // lượt ĐẠT: ≥ 70% thời gian giữ (bỏ 0,5 s đầu) có lực ≥ mục tiêu của mức hiện tại
+        const hs = s.filter((x) => x.el >= 0.5).map((x) => x.v);
+        const ok = hs.length > 0 && hs.filter((v) => v >= goal).length / hs.length >= 0.7;
+        out.push({ peak, endurance: peak > 0 ? clamp(last / peak, 0, 1) : 0, ok, L: A.L, hold });
+        A.them(ok, peak);
         $("#gPeak").textContent = `Đỉnh: ${fmtForce(Math.max(...out.map((o) => o.peak)), 5)}`;
         setProg((r + 1) / reps);
-        if (r < reps - 1) await phase("Thả tay, nghỉ", 4);
+        if (r < reps - 1) await phase(ok ? "✔ Đạt — thả tay, nghỉ" : "Chưa đạt vạch — thả tay, nghỉ", 4);
+        await A.sauLuot();
       }
+      const adapt = A.ketThuc();
       const tg = S.settings?.target_grip_counts || 60000;
       const peaks = out.map((o) => o.peak), peak = Math.max(...peaks);
       const endurance = avg(out.map((o) => o.endurance)), consistency = peak > 0 ? Math.min(...peaks) / peak : 0;
       const score = Math.round(70 * Math.min(1, peak / tg) + 15 * endurance + 15 * consistency);
       return {
         score, summary: `Lực đỉnh ${fmtForce(peak, 5)} · giữ lực ${Math.round(endurance * 100)}%`,
-        metrics: { unit: unitLabel(), target_counts: tg, peaks: peaks.map(Math.round), peak: Math.round(peak), peak_unit: +toUnit(peak, 5).toFixed(2), endurance: +endurance.toFixed(2), consistency: +consistency.toFixed(2) },
-        table: `<table><tr><th>Lần</th><th>Lực đỉnh</th><th>Giữ lực (giây cuối / đỉnh)</th></tr>${out.map((o, k) => `<tr><td>${k + 1}</td><td>${fmtForce(o.peak, 5)}</td><td>${Math.round(o.endurance * 100)}%</td></tr>`).join("")}<tr><th>Đều tay</th><td colspan="2">${Math.round(consistency * 100)}% (lần yếu nhất / lần mạnh nhất)</td></tr></table>`,
+        metrics: { unit: unitLabel(), target_counts: tg, peaks: peaks.map(Math.round), peak: Math.round(peak), peak_unit: +toUnit(peak, 5).toFixed(2), endurance: +endurance.toFixed(2), consistency: +consistency.toFixed(2), adapt },
+        table: `<table><tr><th>Lượt</th><th>Mức</th><th>Lực đỉnh</th><th>Giữ lực (giây cuối / đỉnh)</th><th>Kết quả</th></tr>${out.map((o, k) => `<tr><td>${k + 1}</td><td>L${o.L} · ${o.hold}s</td><td>${fmtForce(o.peak, 5)}</td><td>${Math.round(o.endurance * 100)}%</td><td>${o.ok ? "✔ đạt" : '<span class="flag">✘</span>'}</td></tr>`).join("")}<tr><th>Đều tay</th><td colspan="4">${Math.round(consistency * 100)}% (lần yếu nhất / lần mạnh nhất)</td></tr></table>`,
       };
     },
   },
@@ -801,8 +866,8 @@ const RUNNERS = {
   // ---------------- 3. 9 lỗ (Nine-Hole Peg Test, bản chạm)
   // 9 công tắc đáy lỗ nối song song vào GPIO10 -> mỗi lần cắm/chạm là 1 nhịp nhấn-nhả ({"ev":"b9"} có mốc thời gian board).
   holes: {
-    rounds: 2, limit: 60,
-    howto() { return "Khi nghe bíp, cắm chốt (hoặc chạm ngón) lần lượt vào đủ 9 lỗ, NHANH và CHÍNH XÁC nhất có thể — mỗi lỗ chạm rồi nhấc ra. Làm 2 vòng, mỗi vòng tối đa 60 giây."; },
+    rounds: 3,
+    howto() { return `Khi nghe bíp, cắm chốt (hoặc chạm ngón) lần lượt vào đủ 9 lỗ, NHANH và CHÍNH XÁC nhất có thể — mỗi lỗ chạm rồi nhấc ra. Làm 3 vòng; vòng ĐẠT khi xong 9 lỗ trong ${xemTruoc("holes").limit} giây.`; },
     stage() {
       $("#rStage").innerHTML = `<div class="holes-wrap"><div class="holes" id="hGrid">${Array.from({ length: 9 }, (_, k) => `<div class="hole" id="h${k}">${k + 1}</div>`).join("")}</div><div class="holes-side"><div class="st-big" id="hTime" style="margin-top:0">0.0 s</div><div class="muted" style="text-align:center">thời gian vòng này</div><div class="st-big" id="hCount" style="font-size:22px">0/9 lỗ</div><div class="muted small" style="text-align:center" id="hBest"></div></div></div>`;
       RUN.hTaps = 0; RUN.hT0 = null;
@@ -814,7 +879,9 @@ const RUNNERS = {
     fill(n) { for (let k = 0; k < 9; k++) $(`#h${k}`)?.classList.toggle("on", k < n); $("#hCount").textContent = `${n}/9 lỗ`; },
     async run() {
       const out = [];
+      const A = batDauTheoDoi("holes");
       for (let r = 0; r < this.rounds; r++) {
+        const limit = A.P.limit;
         this.fill(0); RUN.hRunning = false; $("#hTime").textContent = "0.0 s";
         await phase(`Vòng ${r + 1}/${this.rounds} — chuẩn bị, tay đặt cạnh bảng`, 3);
         const taps = [], holds = [];
@@ -829,7 +896,7 @@ const RUNNERS = {
         cmd("BEEP 120");
         RUN.hT0 = performance.now(); RUN.hRunning = true;
         try {
-          await phase("CẮM / CHẠM ĐỦ 9 LỖ!", this.limit, () => taps.length >= 9);
+          await phase(`CẮM / CHẠM ĐỦ 9 LỖ! (giới hạn ${limit} s)`, limit, () => taps.length >= 9);
         } finally {
           S.evListeners.delete(onEv);
           RUN.hRunning = false;
@@ -839,14 +906,18 @@ const RUNNERS = {
         const timeS = t9 != null && tGo != null ? (t9 - tGo) / 1000 : (performance.now() - RUN.hT0) / 1000;
         const gaps = taps.slice(0, 9).map((t, k, a) => (k ? t - a[k - 1] : null)).filter((x) => x != null);
         const rhythm = gaps.length >= 3 ? clamp(1 - sd(gaps) / avg(gaps), 0, 1) : 0;
-        out.push({ taps: n, time_s: +timeS.toFixed(2), complete: n >= 9, avg_gap_ms: Math.round(avg(gaps)) || null, rhythm: +rhythm.toFixed(2), avg_hold_ms: Math.round(avg(holds)) || null });
+        const okR = n >= 9 && timeS <= limit + 0.5;
+        out.push({ taps: n, time_s: +timeS.toFixed(2), complete: n >= 9, avg_gap_ms: Math.round(avg(gaps)) || null, rhythm: +rhythm.toFixed(2), avg_hold_ms: Math.round(avg(holds)) || null, L: A.L, limit_s: limit, ok: okR });
+        A.them(okR, n >= 9 ? timeS : limit);
         $("#hTime").textContent = `${timeS.toFixed(1)} s`;
         const best = out.filter((o) => o.complete).map((o) => o.time_s);
         $("#hBest").textContent = best.length ? `Tốt nhất: ${Math.min(...best).toFixed(1)} s` : "";
         cmd(n >= 9 ? "BEEP 60" : "BEEP 400");
         setProg((r + 1) / this.rounds);
         if (r < this.rounds - 1) await phase("Nghỉ, rút chốt ra", 6);
+        await A.sauLuot();
       }
+      const adapt = A.ketThuc();
       const done = out.filter((o) => o.complete);
       const best = done.length ? Math.min(...done.map((o) => o.time_s)) : null;
       // 9 lần cắm/chạm: <= 10 s đạt tối đa, >= 40 s = 0 (có thể chỉnh khi có số liệu chuẩn của nhóm)
@@ -857,16 +928,16 @@ const RUNNERS = {
       return {
         score,
         summary: best != null ? `Tốt nhất ${best.toFixed(1)} s cho 9 lỗ · nhịp đều ${Math.round(rhythm * 100)}%` : `Chưa xong 9 lỗ (được ${Math.max(...out.map((o) => o.taps))}/9)`,
-        metrics: { rounds: out, best_time_s: best, rhythm: +rhythm.toFixed(2), note: "9 công tắc đáy lỗ nối song song: đếm số lần cắm/chạm, không biết lỗ nào; thời gian theo đồng hồ board" },
-        table: `<table><tr><th>Vòng</th><th>Số lỗ</th><th>Thời gian</th><th>Khoảng cách TB giữa 2 lỗ</th><th>Nhịp đều</th><th>Giữ mỗi lần chạm</th></tr>${out.map((o, k) => `<tr><td>${k + 1}</td><td>${o.taps}/9${o.complete ? "" : ' <span class="flag">chưa đủ</span>'}</td><td>${o.time_s} s</td><td>${o.avg_gap_ms ?? "–"} ms</td><td>${Math.round(o.rhythm * 100)}%</td><td>${o.avg_hold_ms ?? "–"} ms</td></tr>`).join("")}</table>`,
+        metrics: { rounds: out, best_time_s: best, rhythm: +rhythm.toFixed(2), note: "9 công tắc đáy lỗ nối song song: đếm số lần cắm/chạm, không biết lỗ nào; thời gian theo đồng hồ board", adapt },
+        table: `<table><tr><th>Vòng</th><th>Số lỗ</th><th>Thời gian / giới hạn</th><th>Khoảng cách TB giữa 2 lỗ</th><th>Nhịp đều</th><th>Giữ mỗi lần chạm</th></tr>${out.map((o, k) => `<tr><td>${k + 1}</td><td>${o.taps}/9${o.complete ? "" : ' <span class="flag">chưa đủ</span>'}</td><td>${o.time_s} / ${o.limit_s} s ${o.ok ? "✔" : '<span class="flag">✘</span>'}</td><td>${o.avg_gap_ms ?? "–"} ms</td><td>${Math.round(o.rhythm * 100)}%</td><td>${o.avg_hold_ms ?? "–"} ms</td></tr>`).join("")}</table>`,
       };
     },
   },
 
   // ---------------- 4. xoay núm
   rotate: {
-    targets: [6, -6, 12, -12, 0, 18, -18],
-    howto() { return "Xoay núm để kim tới vạch đỏ và giữ ở đó một chút. Có 7 mục tiêu, mỗi mục tiêu tối đa 8 giây. Xoay cả hai chiều để tập cổ tay."; },
+    trials: 10, limit: 8,
+    howto() { const P = xemTruoc("rotate"); return `Xoay núm để kim tới vạch đỏ và giữ ở đó một chút (dung sai ±${P.tolDeg}°). 10 mục tiêu, xa nhất ${P.maxDeg}° mỗi chiều, mỗi mục tiêu tối đa ${this.limit} giây. Xoay cả hai chiều để tập cổ tay.`; },
     stage() {
       $("#rStage").innerHTML = `<svg class="dial" viewBox="-120 -120 240 240"><circle r="100" fill="#fff" stroke="#c9d8e8" stroke-width="10"/>${Array.from({ length: 20 }, (_, k) => `<line x1="0" y1="-86" x2="0" y2="-78" stroke="#9fb4c9" stroke-width="3" transform="rotate(${k * 18})"/>`).join("")}<line id="rTgt" x1="0" y1="0" x2="0" y2="-100" stroke="#e54848" stroke-width="8" stroke-linecap="round" opacity=".6"/><line id="rNeedle" x1="0" y1="0" x2="0" y2="-80" stroke="var(--ex4)" stroke-width="10" stroke-linecap="round"/><circle r="16" fill="var(--ex4)"/></svg><div class="st-big" id="rMsg" style="margin-top:0"></div>`;
       RUN.tgt = 0;
@@ -875,108 +946,157 @@ const RUNNERS = {
       const f = S.frame; if (!f || !$("#rNeedle")) return;
       $("#rNeedle").setAttribute("transform", `rotate(${f.enc * 18})`);
       $("#rTgt").setAttribute("transform", `rotate(${RUN.tgt * 18})`);
-      $("#rMsg").textContent = `Vị trí ${f.enc} → mục tiêu ${RUN.tgt > 0 ? "+" : ""}${RUN.tgt}`;
+      $("#rMsg").textContent = `Kim ${f.enc * DO_MOI_NAC}° → mục tiêu ${RUN.tgt > 0 ? "+" : ""}${RUN.tgt * DO_MOI_NAC}°`;
     },
     async run() {
       cmd("ENC0");
       await phase("Chuẩn bị", 2);
-      const res = []; let mn = 0, mx = 0;
-      for (let k = 0; k < this.targets.length; k++) {
-        const t = this.targets[k]; RUN.tgt = t;
+      const A = batDauTheoDoi("rotate");
+      const res = []; let mn = 0, mx = 0, sign = Math.random() < 0.5 ? 1 : -1, prev = 0;
+      for (let k = 0; k < this.trials; k++) {
+        // mục tiêu: đổi chiều mỗi lượt, độ lớn ngẫu nhiên từ 1/3 tới góc tối đa của mức hiện tại
+        const P = A.P, lo = Math.max(1, Math.ceil(P.maxSteps / 3));
+        let t;
+        do { t = sign * (lo + Math.floor(Math.random() * (P.maxSteps - lo + 1))); } while (t === prev);
+        sign = -sign; prev = t; RUN.tgt = t;
         if (demo()) cmd(`SIM ROT ${t}`);
         cmd("BEEP 40");
         let holdStart = null, reached = false;
-        const el = await phase(`Xoay tới ${t > 0 ? "+" : ""}${t}`, 8, (e) => {
+        const el = await phase(`Xoay tới ${t > 0 ? "+" : ""}${t * DO_MOI_NAC}° (±${P.tolDeg}°)`, this.limit, (e) => {
           const p = S.frame?.enc ?? 0; mn = Math.min(mn, p); mx = Math.max(mx, p);
-          if (Math.abs(p - t) <= 1) { holdStart ??= e; if (e - holdStart >= 0.4) { reached = true; return true; } } else holdStart = null;
+          if (Math.abs(p - t) <= P.tolSteps) { holdStart ??= e; if (e - holdStart >= 0.4) { reached = true; return true; } } else holdStart = null;
           return false;
         });
-        res.push({ target: t, reached, time: +el.toFixed(2) });
-        setProg((k + 1) / this.targets.length);
+        res.push({ target: t, target_deg: t * DO_MOI_NAC, reached, time: +el.toFixed(2), L: A.L });
+        A.them(reached, reached ? el : this.limit);
+        setProg((k + 1) / this.trials);
+        await A.sauLuot();
       }
+      const adapt = A.ketThuc();
       const ok = res.filter((r) => r.reached);
       const score = Math.round(avg(res.map((r) => (r.reached ? 100 * clamp((8 - r.time) / 7, 0.35, 1) : 0))));
       return {
-        score, summary: `Đạt ${ok.length}/${res.length} mục tiêu · TB ${avg(ok.map((r) => r.time)).toFixed(1)} s · biên độ ${mx - mn} nấc`,
-        metrics: { targets: res, success: ok.length, total: res.length, avg_time_s: +avg(ok.map((r) => r.time)).toFixed(2), range_steps: mx - mn },
-        table: `<table><tr><th>Mục tiêu</th><th>Kết quả</th><th>Thời gian</th></tr>${res.map((r) => `<tr><td>${r.target > 0 ? "+" : ""}${r.target}</td><td>${r.reached ? "✔ đạt" : '<span class="flag">✘ chưa đạt</span>'}</td><td>${r.time} s</td></tr>`).join("")}</table>`,
+        score, summary: `Đạt ${ok.length}/${res.length} mục tiêu · TB ${avg(ok.map((r) => r.time)).toFixed(1)} s · biên độ ${(mx - mn) * DO_MOI_NAC}°`,
+        metrics: { targets: res, success: ok.length, total: res.length, avg_time_s: +avg(ok.map((r) => r.time)).toFixed(2), range_steps: mx - mn, range_deg: (mx - mn) * DO_MOI_NAC, adapt },
+        table: `<table><tr><th>Mục tiêu</th><th>Mức</th><th>Kết quả</th><th>Thời gian</th></tr>${res.map((r) => `<tr><td>${r.target > 0 ? "+" : ""}${r.target_deg}°</td><td>L${r.L}</td><td>${r.reached ? "✔ đạt" : '<span class="flag">✘ chưa đạt</span>'}</td><td>${r.time} s</td></tr>`).join("")}</table>`,
       };
     },
   },
 
   // ---------------- 5. thanh trượt
   slider: {
-    dur: 30,
-    howto() { return "Kéo thanh trượt để khối màu luôn nằm trong vạch đỏ. Vạch đỏ di chuyển chậm qua lại trong 30 giây."; },
-    stage() { $("#rStage").innerHTML = `<div class="track"><div class="tgt" id="sTgt"></div><div class="you" id="sYou"></div></div><div class="st-big" id="sMsg">Giữ khối màu trong vạch đỏ</div>`; RUN.tp = 10; },
+    segs: 5, segDur: 8,
+    howto() { const P = xemTruoc("slider"); return `Kéo thanh trượt để khối màu luôn nằm trong vạch đỏ. Vạch đỏ chạy qua lại ${P.speed} mm/s; sai số cho phép ±${P.tolMm} mm. 5 đoạn × 8 giây — đoạn ĐẠT khi bám trong vạch ≥ 70% thời gian.`; },
+    stage() { $("#rStage").innerHTML = `<div class="track"><div class="tgt" id="sTgt"></div><div class="you" id="sYou"></div></div><div class="st-big" id="sMsg">Giữ khối màu trong vạch đỏ</div>`; RUN.tp = 10; RUN.tolPct = xemTruoc("slider").tolPct; },
     draw() {
       const f = S.frame; if (!f || !$("#sYou")) return;
       $("#sYou").style.left = `${(f.pot / 4095) * 100}%`;
       $("#sTgt").style.left = `${RUN.tp}%`;
+      $("#sTgt").style.width = `${Math.max(2, 2 * (RUN.tolPct || 8))}%`;   // bề rộng vạch = ± sai số cho phép
+      $("#sTgt").style.marginLeft = `-${Math.max(1, RUN.tolPct || 4)}%`;
     },
     async run() {
-      const tgt = (el) => 50 + 40 * Math.sin((2 * Math.PI * el) / 10 - Math.PI / 2);
-      RUN.tp = tgt(0);
+      const A = batDauTheoDoi("slider");
+      // vạch chạy đều qua lại giữa 10% và 90% hành trình với tốc độ của mức hiện tại
+      const tri = (dist) => { const span = 80, d = dist % (2 * span); return 10 + (d < span ? d : 2 * span - d); };
+      let dist = 0;
+      RUN.tp = tri(0); RUN.tolPct = A.P.tolPct;
       if (demo()) cmd(`SIM POT ${Math.round(RUN.tp)}`);
       await phase("Chuẩn bị: kéo tới vạch đỏ", 3);
-      const s = []; let lastSim = 0;
-      await phase("BÁM THEO VẠCH ĐỎ", this.dur, (el) => {
-        RUN.tp = tgt(el);
-        if (demo() && el - lastSim > 0.2) { lastSim = el; cmd(`SIM POT ${Math.round(RUN.tp)}`); }
-        if (S.frame) s.push({ t: RUN.tp, y: (S.frame.pot / 4095) * 100 });
-        setProg(el / this.dur);
-        const e = s.length ? Math.abs(s.at(-1).t - s.at(-1).y) : 0;
-        $("#sMsg").textContent = e <= 10 ? "👍 Tốt lắm!" : "Kéo theo vạch đỏ";
-      });
+      const s = [], segs = []; let lastSim = 0;
+      const total = this.segs * this.segDur;
+      for (let g = 0; g < this.segs; g++) {
+        const P = A.P, seg = []; let lastEl = 0;
+        RUN.tolPct = P.tolPct;
+        await phase(`BÁM THEO VẠCH ĐỎ — đoạn ${g + 1}/${this.segs}`, this.segDur, (el) => {
+          dist += (el - lastEl) * P.speedPct; lastEl = el;
+          RUN.tp = tri(dist);
+          if (demo() && el - lastSim > 0.2) { lastSim = el; cmd(`SIM POT ${Math.round(RUN.tp)}`); }
+          if (S.frame) { const x = { t: RUN.tp, y: (S.frame.pot / 4095) * 100 }; s.push(x); seg.push(x); }
+          setProg((g * this.segDur + el) / total);
+          const e = seg.length ? Math.abs(seg.at(-1).t - seg.at(-1).y) : 0;
+          $("#sMsg").textContent = e <= P.tolPct ? "👍 Tốt lắm!" : "Kéo theo vạch đỏ";
+        });
+        lastSim = 0;
+        const inTol = seg.length ? seg.filter((x) => Math.abs(x.t - x.y) <= P.tolPct).length / seg.length : 0;
+        segs.push({ L: A.L, speed_mm_s: P.speed, tol_mm: P.tolMm, within_pct: Math.round(inTol * 100), ok: inTol >= 0.7 });
+        A.them(inTol >= 0.7, inTol);
+        await A.sauLuot();
+      }
+      const adapt = A.ketThuc();
       const err = s.map((x) => Math.abs(x.t - x.y));
       const mae = avg(err), within = (err.filter((e) => e <= 10).length / Math.max(1, err.length)) * 100;
       const ys = s.map((x) => x.y), range = ys.length ? Math.max(...ys) - Math.min(...ys) : 0;
       const score = Math.round(0.6 * within + 0.4 * Math.max(0, 100 - 2 * mae));
       return {
         score, summary: `Sai lệch TB ${mae.toFixed(1)}% · trong vạch ${Math.round(within)}% thời gian`,
-        metrics: { duration_s: this.dur, mean_error_pct: +mae.toFixed(1), within10_pct: Math.round(within), range_pct: Math.round(range) },
-        table: `<table><tr><th>Sai lệch trung bình</th><td>${mae.toFixed(1)} %</td></tr><tr><th>Thời gian nằm trong vạch (±10%)</th><td>${Math.round(within)} %</td></tr><tr><th>Biên độ kéo được</th><td>${Math.round(range)} % hành trình${range < 60 ? ' <span class="flag">(hẹp — kiểm tra thanh trượt hoặc tập thêm biên độ)</span>' : ""}</td></tr></table>`,
+        metrics: { duration_s: total, mean_error_pct: +mae.toFixed(1), within10_pct: Math.round(within), range_pct: Math.round(range), segments: segs, slider_mm: SLIDER_MM, adapt },
+        table: `<table><tr><th>Đoạn</th><th>Mức</th><th>Tốc độ vạch</th><th>Sai số cho phép</th><th>Bám trong vạch</th></tr>${segs.map((g, k) => `<tr><td>${k + 1}</td><td>L${g.L}</td><td>${g.speed_mm_s} mm/s</td><td>±${g.tol_mm} mm</td><td>${g.within_pct}% ${g.ok ? "✔" : '<span class="flag">✘</span>'}</td></tr>`).join("")}</table><table><tr><th>Sai lệch trung bình</th><td>${mae.toFixed(1)} %</td></tr><tr><th>Thời gian nằm trong vạch (±10%)</th><td>${Math.round(within)} %</td></tr><tr><th>Biên độ kéo được</th><td>${Math.round(range)} % hành trình${range < 60 ? ' <span class="flag">(hẹp — kiểm tra thanh trượt hoặc tập thêm biên độ)</span>' : ""}</td></tr></table>`,
       };
     },
   },
 
   // ---------------- 6. game phản xạ
   game: {
-    trials: 12,
-    howto() { return "Khi một đèn sáng (kèm tiếng bíp), nhấn NGAY nút cùng màu trên board. 12 lượt. Đừng nhấn trước khi đèn sáng."; },
-    stage() { $("#rStage").innerHTML = `<div class="game-leds">${[0, 1, 2, 3].map((k) => `<div class="game-led" id="gl${k}" style="--lc:${LED_COLORS[k]}">${k + 1}</div>`).join("")}</div><div class="game-msg" id="gMsg">Nhìn đèn trên board hoặc trên màn hình</div>`; },
+    trials: 15,
+    howto() { const P = xemTruoc("game"); return `Khi một đèn sáng (kèm tiếng bíp), nhấn NGAY nút cùng số trên board trong lúc đèn còn sáng (${(P.lightMs / 1000).toFixed(1)} s). Dùng ${P.nBtn} nút${P.decoy ? `. ĐÈN ĐỎ (số 3) là đèn ĐÁNH LỪA: thấy đèn đỏ thì KHÔNG nhấn` : ""}. 15 lượt; sau mỗi 5 lượt web tự chỉnh mức khó.`; },
+    stage() { $("#rStage").innerHTML = `<div class="game-leds">${[0, 1, 2, 3].map((k) => `<div class="game-led" id="gl${k}" style="--lc:${LED_COLORS[k]}">${k + 1}</div>`).join("")}</div><div class="game-msg" id="gMsg">Nhìn đèn trên board hoặc trên màn hình</div>`; this.mark(xemTruoc("game")); },
     light(k, on) { const e = $(`#gl${k}`); if (e) e.classList.toggle("on", on); },
+    /** nút đang dùng theo mức khó: 2 nút {1,2} · 3 nút {1,2,3} · 4 nút; có đánh lừa thì đèn 3 (đỏ) = "đừng nhấn" */
+    buttons(P) {
+      const act = P.nBtn <= 2 ? [1, 2] : P.nBtn === 3 ? [1, 2, 3] : [1, 2, 3, 4];
+      const decoy = P.decoy && act.includes(3);
+      return { act, decoy, go: decoy ? act.filter((b) => b !== 3) : act };
+    },
+    mark(P) {
+      const { act, decoy } = this.buttons(P);
+      for (let k = 0; k < 4; k++) { const e = $(`#gl${k}`); if (!e) continue; e.classList.toggle("unused", !act.includes(k + 1)); e.classList.toggle("decoy", decoy && k === 2); }
+    },
     cleanup() { cmd("LEDS AUTO"); for (let k = 0; k < 4; k++) RUNNERS.game.light(k, false); },
     async run() {
       for (let k = 1; k <= 4; k++) cmd(`LED ${k} 0`);
+      const A = batDauTheoDoi("game");
       const res = [];
       for (let n = 0; n < this.trials; n++) {
+        const P = A.P, { decoy, go } = this.buttons(P);
+        this.mark(P);
         await phase(`Lượt ${n + 1}/${this.trials} — chờ đèn…`, 1 + Math.random() * 1.2);
-        const k = Math.floor(Math.random() * 4);
+        const isDecoy = decoy && Math.random() < 0.25;
+        const k = isDecoy ? 2 : go[Math.floor(Math.random() * go.length)] - 1;
         // board trả mốc thời gian lúc LED sáng và lúc nhấn nút -> phản xạ thật, không dính trễ USB/trình duyệt
         const ackP = waitEvent((e) => e.ack === "LED" && e.i === k + 1 && e.v === 1, 1500);
-        const pressP = waitEvent((e) => e.ev === "game" && e.v === 1, 3500);
+        const pressP = waitEvent((e) => e.ev === "game" && e.v === 1, P.lightMs + 250);  // +250 ms cho trễ truyền
         this.light(k, true); cmd(`LED ${k + 1} 1`); cmd("BEEP 50");
         const t0 = performance.now();
-        setPhase("NHẤN NGAY!");
+        setPhase(isDecoy ? "…" : "NHẤN NGAY!");
         const [ack, ev] = await Promise.all([ackP, pressP]);
         const boardRt = ack && ev && ack.t != null && ev.t != null ? ev.t - ack.t : null;
         const rt = boardRt != null && boardRt >= 0 ? boardRt : Math.round(performance.now() - t0);
         this.light(k, false); cmd(`LED ${k + 1} 0`);
         if (RUN.abort) throw new Error("abort");
-        if (!ev) { res.push({ led: k + 1, ok: false, miss: true }); $("#gMsg").textContent = "⏱ Hết giờ"; }
-        else if (ev.i === k + 1) { res.push({ led: k + 1, ok: true, rt }); $("#gMsg").textContent = `✔ ${rt} ms`; }
-        else { res.push({ led: k + 1, ok: false, pressed: ev.i, rt }); $("#gMsg").textContent = `✘ Nhấn nút ${ev.i}, đèn là ${k + 1}`; }
+        let r;
+        if (isDecoy) r = ev ? { led: k + 1, decoy: true, ok: false, pressed: ev.i, rt } : { led: k + 1, decoy: true, ok: true };
+        else if (!ev || rt > P.lightMs) r = { led: k + 1, ok: false, miss: true };
+        else if (ev.i === k + 1) r = { led: k + 1, ok: true, rt };
+        else r = { led: k + 1, ok: false, pressed: ev.i, rt };
+        r.L = A.L; r.light_ms = P.lightMs;
+        res.push(r);
+        $("#gMsg").textContent = r.decoy ? (r.ok ? "✔ Không bị lừa!" : "✘ Đèn đỏ là đánh lừa — không nhấn") : r.miss ? "⏱ Hết giờ" : r.ok ? `✔ ${rt} ms` : `✘ Nhấn nút ${r.pressed}, đèn là ${k + 1}`;
+        A.them(r.ok, r.decoy ? null : r.ok ? r.rt : P.lightMs);
         setProg((n + 1) / this.trials);
+        await A.sauLuot();
       }
-      const ok = res.filter((r) => r.ok), rts = ok.map((r) => r.rt);
-      const acc = (ok.length / res.length) * 100, mean = avg(rts);
+      const adapt = A.ketThuc();
+      const ok = res.filter((r) => r.ok && !r.decoy), rts = ok.map((r) => r.rt);
+      const nDung = res.filter((r) => r.ok).length;   // gồm cả lượt đánh lừa mà không nhấn
+      const acc = (nDung / res.length) * 100, mean = avg(rts);
+      const lua = res.filter((r) => r.decoy);
       const score = Math.round(acc * 0.5 + 50 * clamp((1500 - (mean || 1500)) / 1100, 0, 1));
       const byBtn = [1, 2, 3, 4].map((b) => { const r = ok.filter((x) => x.led === b).map((x) => x.rt); return r.length ? Math.round(avg(r)) : null; });
       return {
-        score, summary: `Đúng ${ok.length}/${res.length} · phản xạ TB ${Math.round(mean) || "–"} ms · nhanh nhất ${rts.length ? Math.min(...rts) : "–"} ms`,
-        metrics: { trials: res.length, correct: ok.length, accuracy_pct: Math.round(acc), avg_rt_ms: Math.round(mean) || null, best_rt_ms: rts.length ? Math.min(...rts) : null, misses: res.filter((r) => r.miss).length, wrong: res.filter((r) => !r.ok && !r.miss).length, avg_rt_by_button_ms: byBtn, note: "phản xạ đo bằng đồng hồ của board (từ lúc LED sáng tới lúc nút được nhấn)" },
-        table: `<table><tr><th>Đúng</th><td>${ok.length}/${res.length} (${Math.round(acc)}%)</td></tr><tr><th>Phản xạ trung bình</th><td>${Math.round(mean) || "–"} ms</td></tr><tr><th>Theo nút (1–4)</th><td>${byBtn.map((v) => v ?? "–").join(" · ")} ms</td></tr><tr><th>Bỏ lỡ / nhấn sai</th><td>${res.filter((r) => r.miss).length} / ${res.filter((r) => !r.ok && !r.miss).length}</td></tr></table>`,
+        score, summary: `Đúng ${nDung}/${res.length} · phản xạ TB ${Math.round(mean) || "–"} ms · nhanh nhất ${rts.length ? Math.min(...rts) : "–"} ms`,
+        metrics: { trials: res, n_trials: res.length, correct: nDung, accuracy_pct: Math.round(acc), avg_rt_ms: Math.round(mean) || null, best_rt_ms: rts.length ? Math.min(...rts) : null, misses: res.filter((r) => r.miss).length, wrong: res.filter((r) => !r.ok && !r.miss).length, decoys: lua.length, decoys_fooled: lua.filter((r) => !r.ok).length, avg_rt_by_button_ms: byBtn, note: "phản xạ đo bằng đồng hồ của board (từ lúc LED sáng tới lúc nút được nhấn)", adapt },
+        table: `<table><tr><th>Đúng</th><td>${nDung}/${res.length} (${Math.round(acc)}%)</td></tr>${lua.length ? `<tr><th>Đèn đỏ đánh lừa</th><td>${lua.length} lần · bị lừa ${lua.filter((r) => !r.ok).length}</td></tr>` : ""}<tr><th>Phản xạ trung bình</th><td>${Math.round(mean) || "–"} ms</td></tr><tr><th>Theo nút (1–4)</th><td>${byBtn.map((v) => v ?? "–").join(" · ")} ms</td></tr><tr><th>Bỏ lỡ / nhấn sai</th><td>${res.filter((r) => r.miss).length} / ${res.filter((r) => !r.ok && !r.miss).length}</td></tr></table>`,
       };
     },
   },
@@ -986,7 +1106,10 @@ const RUNNERS = {
 const EX_COLORS = { finger: "#1e88e5", grip: "#43a047", holes: "#fb8c00", rotate: "#7e57c2", slider: "#1565c0", game: "#ef6c00" };
 function renderProgress() {
   const ss = S.sessions;
-  lineChart($("#chOverall"), [{ name: "Hand Recovery Score", color: "#1e6fd9", points: dailyScores(ss) }], { ymin: 0, ymax: 100, area: true });
+  const td = xuHuongHFI(ss);
+  lineChart($("#chOverall"), [{ name: "HFI theo ngày", color: "#9fb4c9", points: dailyScores(ss) }, { name: `EWMA (α = ${EWMA_ALPHA})`, color: "#1e6fd9", points: td.smooth || [] }], { ymin: 0, ymax: 100 });
+  $("#hfiNote").innerHTML = td.hfi == null ? "" : `HFI = Σ wᵢ·sᵢ (w = ${ACTIVE_EX.map((k) => `${KM_TEN[k]} ${Math.round(TRONG_SO[k] * 100)}%`).join(", ")}) · hiện tại <b>${Math.round(td.hfi)}</b> · EWMA <b>${td.ewma}</b> · độ dốc 4 tuần (hồi quy tuyến tính) <b>${td.slope == null ? "–" : `${td.slope >= 0 ? "+" : ""}${td.slope.toFixed(2)} điểm/tuần`}</b>`;
+  renderMucKhoChart();
   lineChart($("#chEx"), ACTIVE_EX.map((k) => ({ name: EX[k].title, color: EX_COLORS[k], points: ss.filter((s) => s.exercise === k).map((s) => ({ x: s.started, y: s.score })) })), { ymin: 0, ymax: 100 });
   const fcol = ["#1e88e5", "#43a047", "#fb8c00", "#7e57c2", "#e53935"], names = fingerNames();
   const fss = ss.filter((s) => s.exercise === "finger" && s.metrics?.fingers);
@@ -999,16 +1122,16 @@ function renderProgress() {
   lineChart($("#chRT"), [{ name: "Phản xạ TB (ms)", color: "#ef6c00", points: gs.map((s) => ({ x: s.started, y: s.metrics.avg_rt_ms })) }], { h: 150, empty: "Chưa chơi game phản xạ." });
   lineChart($("#chGrip"), [{ name: `Bóp tay (${allCalibrated() ? "kg" : "k"})`, color: "#43a047", points: grs.map((s) => ({ x: s.started, y: toUnit(s.metrics.peak || 0, 5) })) }], { h: 150, empty: "Chưa tập bóp tay." });
 
-  $("#sessTable").innerHTML = ss.length ? `<table><tr><th>Thời gian</th><th>Bài tập</th><th>Điểm</th><th>Tóm tắt</th><th></th></tr>${[...ss].reverse().map((s) => `<tr><td>${fmtDate(s.started)}</td><td>${EX[s.exercise]?.ico || ""} ${EX[s.exercise]?.title || s.exercise}${s.demo ? ' <span class="muted small">(mô phỏng)</span>' : ""}</td><td><b>${Math.round(s.score)}</b></td><td class="small">${esc(sessSummary(s))}</td><td><button class="btn ghost" data-dels="${s.id}">Xoá</button></td></tr>`).join("")}</table>` : `<p class="muted">Chưa có buổi tập.</p>`;
+  $("#sessTable").innerHTML = ss.length ? `<table><tr><th>Thời gian</th><th>Bài tập</th><th>Điểm</th><th>Mức khó</th><th>Tóm tắt</th><th></th></tr>${[...ss].reverse().map((s) => `<tr><td>${fmtDate(s.started)}</td><td>${EX[s.exercise]?.ico || ""} ${EX[s.exercise]?.title || s.exercise}${s.demo ? ' <span class="muted small">(mô phỏng)</span>' : ""}</td><td><b>${Math.round(s.score)}</b></td><td class="small">${s.metrics?.adapt ? `L${s.metrics.adapt.L_dau}${s.metrics.adapt.L_cuoi !== s.metrics.adapt.L_dau ? "→" + s.metrics.adapt.L_cuoi : ""} · đạt ${Math.round((s.metrics.adapt.ti_le_dat || 0) * 100)}%` : "–"}</td><td class="small">${esc(sessSummary(s))}</td><td><button class="btn ghost" data-dels="${s.id}">Xoá</button></td></tr>`).join("")}</table>` : `<p class="muted">Chưa có buổi tập.</p>`;
 }
 function sessSummary(s) {
   const m = s.metrics || {};
   switch (s.exercise) {
     case "finger": return (m.fingers || []).map((f) => `${f.name.replace("Ngón ", "")} ${f.score}`).join(" · ");
     case "grip": return `đỉnh ${fmtForce(m.peak || 0, 5)} · giữ ${Math.round((m.endurance || 0) * 100)}%`;
-    case "rotate": return `đạt ${m.success}/${m.total} · ${m.avg_time_s}s · biên độ ${m.range_steps}`;
+    case "rotate": return `đạt ${m.success}/${m.total} · ${m.avg_time_s}s · biên độ ${m.range_deg != null ? m.range_deg + "°" : m.range_steps + " nấc"}`;
     case "slider": return `sai lệch ${m.mean_error_pct}% · trong vạch ${m.within10_pct}%`;
-    case "game": return `đúng ${m.correct}/${m.trials} · ${m.avg_rt_ms ?? "–"} ms`;
+    case "game": return `đúng ${m.correct}/${m.n_trials ?? m.trials} · ${m.avg_rt_ms ?? "–"} ms`;
     case "holes": return `tốt nhất ${m.best_time_s ?? "–"} s · ${m.rounds?.map((r) => `${r.taps}/9`).join(", ")} · nhịp đều ${Math.round((m.rhythm || 0) * 100)}%`;
     default: return "";
   }

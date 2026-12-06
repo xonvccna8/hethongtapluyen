@@ -16,6 +16,18 @@ Board ESP32-S3 ──Bluetooth / USB──> Trình duyệt (Chrome/Edge) ──H
 4. Thêm người tập, bấm **⟲ Đặt 0 lực**, rồi vào **Luyện tập**.
 5. Vào **Cài đặt** nhập **Mã truy cập AI**, sau đó dùng **Trợ lý AI**.
 
+## Cá nhân hoá (file `adapt.js`)
+Toàn bộ chạy trên trình duyệt, không cần máy chủ.
+
+| Bước | Trên web | Chỗ trong code |
+|---|---|---|
+| 1. Phân nhóm | Làm 1 lượt đủ 6 bài (mức chuẩn L3) → điểm chuẩn hoá 0–1 → **K-means 3 cụm** trên các người tập của máy → nhóm A/B/C, L khởi đầu 5/3/1. Nút *Xếp nhóm lại* ở Tổng quan. | `xepNhom`, `kmeans` |
+| 2. Mức khó | Mỗi bài chia khối 5 lượt: FI > 25% → nghỉ 60 s, giảm 1 mức; p > 85% → tăng; p < 60% → giảm. Thông số theo L 1–10 (Bảng 5). Mức mới lưu vào hồ sơ cho lần sau. | `dieuChinhMucKho`, `thongSo`, `BoTheoDoi` |
+| 3. Kế hoạch | 20 phút chia theo (100 − sᵢ); nút *Tập theo kế hoạch 20 phút*. Bộ quy tắc Bảng 6 hiện ở *Nhận định tự động* và gửi kèm cho ChatGPT. | `keHoach`, `nhanDinh` |
+| 4. Theo dõi | HFI = Σ wᵢ·sᵢ (mặc định mỗi mô-đun 1/6), làm mượt EWMA (α = 0,3), độ dốc điểm/tuần bằng hồi quy tuyến tính. | `TRONG_SO`, `tinhHFI`, `ewma`, `doDocTuan` |
+
+Quy đổi phần cứng: encoder 20 nấc/vòng (18°/nấc, `DO_MOI_NAC`); thanh trượt hành trình 60 mm (`SLIDER_MM`); "% lực tối đa" lấy theo lực đỉnh lớn nhất đã ghi của người tập (chưa có thì dùng mục tiêu trong Cài đặt). Mô-đun 9 lỗ chỉ có một công tắc chung nên không đếm được "rơi chốt"; quy tắc "kém khéo léo" dùng thời gian và số vòng chưa đủ chốt. Game: đèn số 3 (đỏ) là đèn đánh lừa từ mức L7.
+
 Hồ sơ và kết quả tập **lưu trên trình duyệt của máy đang dùng**. Dùng **Cài đặt → Sao lưu / Khôi phục** để chuyển dữ liệu sang máy khác, và nên sao lưu thường xuyên.
 
 ## Cấu hình Vercel (một lần)

@@ -17,9 +17,13 @@ Quy tắc:
 - Không chẩn đoán bệnh, không kê thuốc. Nhắc dừng tập khi đau, tê tăng, sưng; nên trao đổi với bác sĩ/kỹ thuật viên
   trước khi tăng cường độ.
 - Đề xuất bài tập bằng chính các mô-đun của RehabBoard (số lần, thời gian giữ, mức lực mục tiêu, số buổi/tuần).
+- Mục "ca_nhan_hoa" do hệ thống tự tính: nhóm A/B/C (K-means), mức khó L 1–10 của từng bài (tự chỉnh sau mỗi khối 5 lượt),
+  HFI (chỉ số chức năng bàn tay 0–100, có EWMA và độ dốc điểm/tuần), kế hoạch 20 phút chia theo mức thiếu hụt,
+  và "nhan_dinh_tu_dong" theo bộ quy tắc. Hãy giải thích các con số này bằng lời dễ hiểu, dựa vào nhận định tự động
+  khi đưa gợi ý, và giữ kế hoạch tuần tới phù hợp với mức khó hiện tại (không tự ý nhảy nhiều mức).
 `;
 const ANALYZE_FORMAT = `Định dạng (Markdown):
-## Tóm tắt
+## Tóm tắt  (nêu nhóm, HFI hiện tại và xu hướng điểm/tuần)
 ## Điểm tiến bộ
 ## Cần cải thiện
 ## Kế hoạch tập tuần tới  (bảng: Bài tập | Cách tập | Số lần | Mục tiêu)
