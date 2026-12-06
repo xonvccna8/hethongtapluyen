@@ -14,7 +14,7 @@ Board ESP32-S3 ──Bluetooth / USB──> Trình duyệt (Chrome/Edge) ──H
    - iPhone/iPad: phải dùng app trình duyệt *Bluefy*.
 3. Bấm **🔵 Bluetooth**, chọn REHABBOARD. Trên máy tính có thể cắm cáp rồi bấm **🔌 USB** (đóng Arduino IDE trước).
 4. Thêm người tập, bấm **⟲ Đặt 0 lực**, rồi vào **Luyện tập**.
-5. Vào **Cài đặt** nhập **Mã truy cập AI**, sau đó dùng **Công nghệ AI**.
+5. Vào **Cài đặt** nhập **Mã truy cập AI**, sau đó dùng **Trợ lý AI**.
 
 Hồ sơ và kết quả tập **lưu trên trình duyệt của máy đang dùng**. Dùng **Cài đặt → Sao lưu / Khôi phục** để chuyển dữ liệu sang máy khác, và nên sao lưu thường xuyên.
 
@@ -52,4 +52,4 @@ Bài lực tự đặt 0 trước khi đo. Màn hình bỏ qua nhiễu nhỏ hơ
 ```
 python -m http.server 8097 --directory web
 ```
-Mở http://localhost:8097. Bluetooth và USB vẫn chạy được, vì trình duyệt coi localhost là trang an toàn. Riêng công nghệ AI chỉ chạy khi web đã ở trên Vercel.
+Mở http://localhost:8097. Bluetooth và USB vẫn chạy được, vì trình duyệt coi localhost là trang an toàn. Riêng trợ lý AI chỉ chạy khi web đã ở trên Vercel.
