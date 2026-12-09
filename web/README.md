@@ -8,7 +8,9 @@ Board ESP32-S3 ──Bluetooth / USB──> Trình duyệt (Chrome/Edge) ──H
 ```
 
 ## Dùng
-1. Nạp `Firmwave/REHABBOARD_WEB` lên board. Tên Bluetooth của board là **REHABBOARD**, màn TFT báo trạng thái Bluetooth.
+1. Nạp firmware lên board. Tên Bluetooth của board là **REHABBOARD**.
+   - Bàn mới (sơ đồ `RehabBoard_Ket_noi.pdf`): `Firmwave/BanTapTay_V5`. Chấm tròn góc phải tiêu đề màn TFT: **xanh lá** = web/app đang nối Bluetooth, **vòng trắng** = đang chờ, **đỏ** = Bluetooth tắt do sụt áp.
+   - Bàn cũ: `Firmwave/REHABBOARD_WEB`.
 2. Mở trang Vercel bằng **Chrome hoặc Edge**:
    - Android, Windows, macOS: dùng được Bluetooth.
    - iPhone/iPad: phải dùng app trình duyệt *Bluefy*.
@@ -46,7 +48,16 @@ Sóng Bluetooth cần dòng lớn trong thời gian rất ngắn. Ngày 06/11/20
 | 5 | Thanh trượt | bám vạch đỏ 30 s: sai lệch, % trong vạch | 60 % trong vạch + 40 % sai lệch |
 | 6 | Game phục hồi | phản xạ 12 lượt (đồng hồ của board), độ chính xác | 50 % chính xác + 50 % tốc độ |
 
-Bài lực tự đặt 0 trước khi đo. Màn hình bỏ qua nhiễu nhỏ hơn 300 số đếm. Lực chưa hiệu chuẩn tính bằng đơn vị tương đối; vào **Cài đặt → Hiệu chuẩn lực** để đổi ra kg.
+Bài lực tự đặt 0 trước khi đo. Lực chưa hiệu chuẩn tính bằng đơn vị tương đối; vào **Cài đặt → Hiệu chuẩn lực** để đổi ra kg.
+
+### Số liệu đo (bàn mới, firmware BanTapTay_V5, giao thức 2)
+- **Một nguồn số liệu**: USB, Bluetooth trên web và app Android nhận cùng một khung dữ liệu, do cùng đoạn code tính ra số trên màn TFT. 20 khung/giây.
+- **Lực** `f` = số đếm HX711 theo chiều nhấn, sau khi đặt 0. Board trả 0 khi lực dưới *ngưỡng chết* (ngón 2000, LC3 6500, bóp 8000 số đếm) hoặc khi chỉ là lực lan từ phím đang bị nhấn mạnh hơn (dưới 25 % ngón mạnh nhất). Số đếm không bị trừ ngưỡng nên vẫn tỉ lệ với lực, hiệu chuẩn ra kg được.
+- **Thang đo**: khi nối, board gửi sự kiện `info` (firmware, thang đo 100 %, ngưỡng chết). Ô *Lực mục tiêu* trong Cài đặt để trống thì web dùng thang đo của board (ngón 50000, bóp 300000).
+- **Tự đặt 0 (auto-zero)** của board bị tạm dừng trong lúc làm bài (lệnh `AZ 0` / `AZ 1`), để lúc giữ lực đều không bị coi là "0 mới".
+- **Thời gian**: nút game, 9 lỗ, nút núm được ghi mốc thời gian bằng ngắt ngay lúc tiếp điểm chạm; đèn LED ghi mốc lúc bật. Phản xạ = t(nút) − t(LED) theo đồng hồ board, không phụ thuộc trễ USB/Bluetooth.
+- Mỗi buổi tập lưu kèm `device` (đường nối, firmware, thang đo, ngưỡng) để so sánh các buổi cho đúng khi firmware được chỉnh lại.
+
 
 ## Chạy thử trên máy
 ```

@@ -39,10 +39,14 @@ function toast(msg, ms = 2600) {
 // Web chạy tĩnh trên Vercel: hồ sơ, buổi tập, phân tích AI lưu ngay trên trình duyệt của máy đang dùng.
 // Muốn chuyển sang máy khác: Cài đặt → Sao lưu (tải file .json) rồi Khôi phục trên máy kia.
 const DB_KEY = "rb_db_v1", SET_KEY = "rb_settings_v1";
-const DEFAULT_SETTINGS = { counts_per_kg: [null, null, null, null, null, null], target_finger_counts: 8000, target_grip_counts: 60000, ai_code: "" };
+// target_*_counts = null: dùng thang đo của board (board gửi trong sự kiện "info": fs = số đếm ứng với 100%)
+const DEFAULT_SETTINGS = { counts_per_kg: [null, null, null, null, null, null], target_finger_counts: null, target_grip_counts: null, ai_code: "" };
 function loadJSON(k, def) { try { return { ...def, ...(JSON.parse(localStorage.getItem(k)) || {}) }; } catch { return { ...def }; } }
 let DB = loadJSON(DB_KEY, { patients: [], sessions: [], ai: [], nextId: 1 });
 let SETTINGS = loadJSON(SET_KEY, DEFAULT_SETTINGS);
+// 8000 / 60000 là mặc định cũ của board REHABBOARD_WEB; với bàn BanTapTay_V5 (nhấn thường 20000–68000) các
+// số này làm ai cũng đạt 100% -> coi như chưa đặt, lấy thang đo của board.
+if (SETTINGS.target_finger_counts === 8000 && SETTINGS.target_grip_counts === 60000) { SETTINGS.target_finger_counts = null; SETTINGS.target_grip_counts = null; }
 function saveDB() { localStorage.setItem(DB_KEY, JSON.stringify(DB)); }
 function saveSettings() { localStorage.setItem(SET_KEY, JSON.stringify(SETTINGS)); }
 const newId = () => DB.nextId++;
@@ -137,8 +141,17 @@ function forceOf(frame, ch) {
   const v = frame && frame.f ? frame.f[ch] : null;
   return v == null ? 0 : Math.abs(v);
 }
-// nhiễu HX711 khi không chạm ~±300 số đếm: không hiển thị (vẫn dùng số thật để tính điểm)
+// Board BanTapTay_V5 đã lọc sẵn (ngưỡng chết, lọc lực lan sang phím bên cạnh) nên f = 0 khi không nhấn.
+// Giữ thêm ngưỡng 300 cho board cũ chưa lọc.
 const NOISE = 300;
+// Thang đo: người dùng tự đặt trong Cài đặt, nếu không thì lấy theo board (sự kiện "info"), cuối cùng mới dùng số cố định.
+const tgtF = () => Number(S.settings?.target_finger_counts) || S.board?.fs?.[0] || 50000;
+const tgtG = () => Number(S.settings?.target_grip_counts) || S.board?.fs?.[5] || 300000;
+/** thông tin thiết bị lưu kèm mỗi buổi tập: biết số liệu đo bằng firmware/thông số nào -> so sánh các buổi cho đúng */
+function deviceMeta() {
+  const b = S.board || {};
+  return { link: S.status.kind || null, fw: b.fw || "không rõ", proto: b.proto ?? 1, frame_hz: b.hz ?? null, full_scale_counts: b.fs || null, dead_band_counts: b.db || null, crosstalk_filter_pct: b.xt ?? null, calibrated_kg: allCalibrated() };
+}
 const shown = (v) => (v < NOISE ? 0 : v);
 function cpk(ch) { const a = S.settings?.counts_per_kg; return a && a[ch] ? Number(a[ch]) : null; }
 function allCalibrated() { return [0, 1, 2, 3, 4, 5].every((i) => cpk(i)); }
@@ -230,8 +243,12 @@ const BOARD = {
 
   onFrame(f) { f.rx = Date.now() / 1000; S.frame = f; S.frames++; if (S.status.hx !== f.hx) this.setStatus({ hx: f.hx }); scheduleLive(); },
   onEvent(ev) {
+    if (ev.ev === "info") { S.board = ev; renderConn(); }
+    if (ev.boot) { S.board = null; if (RUN && !RUN.done) toast("⚠ Board vừa khởi động lại giữa bài tập — nên làm lại bài này", 6000); }
+    if (ev.ev === "az" && RUN && !RUN.done) RUN.autoZero = (RUN.autoZero || 0) + 1;
     S.evListeners.forEach((fn) => fn(ev));
     if (ev.ev === "tare" && ev.state === "done") toast("✔ Đã đặt 0 cho 6 load cell");
+    if (ev.ev === "stuck") toast(`⚠ Nút game ${ev.i} (GPIO${ev.pin}) đang báo NHẤN sẵn — kiểm tra dây nút chạm GND / nút kẹt. Game sẽ không nhận nút này.`, 8000);
     if (ev.ev === "ble_off") toast("Board đang TẮT Bluetooth do sụt áp nguồn — dùng cáp USB hoặc sửa nguồn (xem hướng dẫn)", 7000);
   },
 
@@ -257,6 +274,7 @@ const BOARD = {
     await evt.startNotifications();
     this.setStatus({ connected: true, port: "Bluetooth", kind: "ble", message: `Đã nối Bluetooth (${this.dev.name || "REHABBOARD"})` });
     toast("✔ Đã kết nối board qua Bluetooth");
+    this.send("INFO");  // hỏi firmware + thang đo của board
   },
   async onBleDrop() {
     this.cmdChr = null;
@@ -281,6 +299,8 @@ const BOARD = {
       this.setStatus({ connected: true, port: "USB", kind: "usb", message: "Đã nối cáp USB" });
       toast("✔ Đã kết nối board qua cáp USB");
       this.readUSB();
+      // mở cổng có thể làm board khởi động lại (khi đó board tự gửi "info"); hỏi lại sau khi board chạy xong
+      setTimeout(() => { if (this.kind === "usb" && !S.board) this.send("INFO"); }, 2500);
     } catch (e) { if (e.name !== "NotFoundError") toast("Không mở được cổng USB: " + e.message + " (đóng Arduino IDE/Serial Monitor)", 7000); }
   },
   async readUSB() {
@@ -310,6 +330,7 @@ const BOARD = {
     try { if (this.writer) this.writer.releaseLock(); } catch { /* bỏ qua */ }
     try { if (this.port) await this.port.close(); } catch { /* bỏ qua */ }
     Object.assign(this, { kind: null, dev: null, cmdChr: null, port: null, writer: null, reader: null });
+    S.board = null;
     this.setStatus({ connected: false, port: null, kind: null, message: "Chưa kết nối board" });
   },
 
@@ -341,9 +362,9 @@ function renderConn() {
   const st = S.status, c = $("#conn");
   if ($("#stBoard")) $("#stBoard").classList.toggle("done", !!st.connected);
   c.className = "conn " + (st.connected ? "on" : "off");
-  $("#connText").textContent = st.connected ? `${st.kind === "ble" ? "Bluetooth" : "USB"} · HX711 ${st.hx ?? "?"}/6` : (st.message || "Chưa kết nối board");
+  $("#connText").textContent = st.connected ? `${st.kind === "ble" ? "Bluetooth" : "USB"} · HX711 ${st.hx ?? "?"}/6${S.board?.fw ? ` · ${S.board.fw}` : ""}` : (st.message || "Chưa kết nối board");
   c.title = st.message || "";
-  const ss = $("#setStatus"); if (ss) ss.textContent = st.message || "";
+  const ss = $("#setStatus"); if (ss) ss.textContent = (st.message || "") + (S.board ? ` · firmware ${S.board.fw} (giao thức ${S.board.proto}, ${S.board.hz} khung/giây) · thang đo ngón ${S.board.fs?.[0]} / bóp ${S.board.fs?.[5]} số đếm · ngưỡng chết ${S.board.db?.join(", ")}` : "");
   $$(".btn-connect").forEach((b) => b.classList.toggle("hidden", !!st.connected));
   $$(".btn-disconnect").forEach((b) => b.classList.toggle("hidden", !st.connected));
 }
@@ -357,7 +378,7 @@ function buildLive() {
 }
 function renderLive() {
   const f = S.frame; if (!f) return;
-  const tf = S.settings?.target_finger_counts || 8000, tg = S.settings?.target_grip_counts || 60000;
+  const tf = tgtF(), tg = tgtG();
   for (let i = 0; i < 6; i++) {
     const el = $(`#lf${i}`); if (!el) continue;
     const v = shown(forceOf(f, i)), full = i === 5 ? tg : tf;
@@ -582,6 +603,8 @@ async function runExercise() {
   RUN = { ex, abort: false, done: false, draw: def.draw || null, t0: Date.now() / 1000 };
   $("#rStart").disabled = true; $("#rStop").disabled = false; $("#rResult").classList.add("hidden");
   def.stage();
+  // tạm dừng tự đặt 0 (auto-zero) của board trong lúc tập: giữ lực đều lâu không bị board coi là "0 mới"
+  cmd("AZ 0");
   try {
     const res = await def.run();
     RUN.done = true;
@@ -595,6 +618,7 @@ async function runExercise() {
     return false;
   } finally {
     if (def.cleanup) def.cleanup();
+    cmd("AZ 1");
     $("#rStart").disabled = false; $("#rStop").disabled = true;
   }
 }
@@ -662,6 +686,7 @@ async function autoTare() {
 }
 
 async function finish(ex, res) {
+  res.metrics = { ...res.metrics, device: deviceMeta(), auto_zero_events: RUN.autoZero || 0 };
   setPhase("Hoàn thành 🎉"); $("#rCount").textContent = ""; setProg(1);
   cmd("BEEP 120");
   const box = $("#rResult");
@@ -687,7 +712,7 @@ const RUNNERS = {
     },
     draw() {
       const f = S.frame; if (!f || !$("#sf0")) return;
-      const tf = S.settings?.target_finger_counts || 8000;
+      const tf = tgtF();
       for (let i = 0; i < 5; i++) {
         const v = shown(forceOf(f, i));
         $(`#sf${i} .col div`).style.height = `${clamp((v / (tf * 1.3)) * 100, 0, 100)}%`;
@@ -708,7 +733,7 @@ const RUNNERS = {
           if (demo()) cmd(`SIM PRESS ${i} 3000`);
           cmd("BEEP 60");
           // chờ người tập BẮT ĐẦU nhấn (tối đa 10 s) rồi mới đếm 3 s giữ lực
-          const onset = Math.max(800, (S.settings?.target_finger_counts || 8000) * 0.1);
+          const onset = Math.max(800, tgtF() * 0.1);
           let pressed = false;
           await phase(`NHẤN ${names[i].toUpperCase()} — chờ bạn nhấn`, 10, () => (pressed = forceOf(S.frame, i) >= onset));
           const samples = [];
@@ -723,7 +748,7 @@ const RUNNERS = {
           await phase("Thả tay, nghỉ", 1.5);
         }
       }
-      const target = S.settings?.target_finger_counts || 8000;
+      const target = tgtF();
       const fingers = rec.map((reps, i) => {
         const all = reps.flat();
         const peak = Math.max(0, ...all.map((s) => s.v[i]));
@@ -733,9 +758,9 @@ const RUNNERS = {
         const mean = avg(mine);
         const stability = mean > 0 ? clamp(1 - sd(mine) / mean, 0, 1) : 0;
         const selectivity = mean > 0 ? clamp(mean / (mean + avg(others)), 0, 1) : 0;
-        const flag = peak < 300;
+        const flag = peak <= 0;   // board gửi 0 khi lực chưa vượt ngưỡng chết
         const score = Math.round(60 * Math.min(1, peak / target) + 25 * selectivity + 15 * stability);
-        return { phim: i + 1, name: names[i], peak: Math.round(peak), mean: Math.round(mean), peak_unit: +toUnit(peak, i).toFixed(2), stability: +stability.toFixed(2), selectivity: +selectivity.toFixed(2), score, flag: flag ? "gần như không có tín hiệu (kiểm tra cảm biến/phím)" : null };
+        return { phim: i + 1, name: names[i], peak: Math.round(peak), mean: Math.round(mean), peak_unit: +toUnit(peak, i).toFixed(2), stability: +stability.toFixed(2), selectivity: +selectivity.toFixed(2), score, flag: flag ? "không có lực vượt ngưỡng của board (kiểm tra cảm biến/phím hoặc nhấn mạnh hơn)" : null };
       });
       const score = Math.round(avg(fingers.map((f) => f.score)));
       const weak = [...fingers].sort((a, b) => a.score - b.score)[0];
@@ -757,7 +782,7 @@ const RUNNERS = {
     },
     draw() {
       const f = S.frame; if (!f || !$("#gBar")) return;
-      const tg = S.settings?.target_grip_counts || 60000, v = shown(forceOf(f, 5));
+      const tg = tgtG(), v = shown(forceOf(f, 5));
       $("#gBar").style.height = `${clamp((v / (tg * 1.3)) * 100, 0, 100)}%`;
       $("#gBar").style.background = "linear-gradient(0deg,#2e9e46,#9ae07a)";
       $("#gLine").style.bottom = `${(1 / 1.3) * 100}%`;
@@ -771,7 +796,7 @@ const RUNNERS = {
         if (demo()) cmd("SIM PRESS 5 4000");
         cmd("BEEP 60");
         // chờ người tập bắt đầu bóp (tối đa 10 s) rồi mới đếm 4 s giữ lực
-        const onset = Math.max(2000, (S.settings?.target_grip_counts || 60000) * 0.08);
+        const onset = Math.max(2000, tgtG() * 0.08);
         let gripped = false;
         await phase("BÓP TAY — chờ bạn bóp", 10, () => (gripped = forceOf(S.frame, 5) >= onset));
         const s = [];
@@ -785,7 +810,7 @@ const RUNNERS = {
         setProg((r + 1) / reps);
         if (r < reps - 1) await phase("Thả tay, nghỉ", 4);
       }
-      const tg = S.settings?.target_grip_counts || 60000;
+      const tg = tgtG();
       const peaks = out.map((o) => o.peak), peak = Math.max(...peaks);
       const endurance = avg(out.map((o) => o.endurance)), consistency = peak > 0 ? Math.min(...peaks) / peak : 0;
       const score = Math.round(70 * Math.min(1, peak / tg) + 15 * endurance + 15 * consistency);
@@ -1065,7 +1090,8 @@ async function loadSettings() {
   S.settings = clone(SETTINGS);
   const st = S.settings;
   $("#setCode").value = st.ai_code || "";
-  $("#setTF").value = st.target_finger_counts; $("#setTG").value = st.target_grip_counts;
+  $("#setTF").value = st.target_finger_counts ?? ""; $("#setTG").value = st.target_grip_counts ?? "";
+  $("#setTF").placeholder = `theo board: ${tgtF()}`; $("#setTG").placeholder = `theo board: ${tgtG()}`;
   S.cal = [...(st.counts_per_kg || [null, null, null, null, null, null])];
   $("#calTable").innerHTML = `<table class="small"><tr><th>Kênh</th><th>Đang đọc</th><th>Số đếm / kg</th><th></th></tr>${[0, 1, 2, 3, 4, 5].map((i) => `<tr><td>${i === 5 ? "Bóp tay" : `Phím ${i + 1} · ${fingerNames()[i]}`}</td><td id="calLive${i}">–</td><td id="calVal${i}">${S.cal[i] ? Math.round(S.cal[i]) : "chưa"}</td><td><button class="btn ghost" data-cal="${i}">Hiệu chuẩn</button> <button class="btn ghost" data-uncal="${i}">Xoá</button></td></tr>`).join("")}</table>`;
   $("#dbInfo").textContent = `Trên máy này: ${DB.patients.length} người tập · ${DB.sessions.length} buổi tập · ${DB.ai.length} lần hỏi AI.`;
@@ -1076,13 +1102,13 @@ $("#calTable").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.cal) {
     const i = Number(b.dataset.cal), mass = Number($("#calMass").value), v = forceOf(S.frame, i);
-    if (!(mass > 0) || v < 200) return toast("Đặt vật lên phím trước (số đọc phải > 200), nhập khối lượng > 0");
+    if (!(mass > 0) || v <= 0) return toast("Đặt vật lên phím trước (số đọc phải > 0, tức là vượt ngưỡng chết của board), nhập khối lượng > 0");
     S.cal[i] = v / mass; $(`#calVal${i}`).textContent = Math.round(S.cal[i]); toast("Nhớ bấm Lưu cài đặt");
   }
   if (b.dataset.uncal) { S.cal[Number(b.dataset.uncal)] = null; $(`#calVal${b.dataset.uncal}`).textContent = "chưa"; }
 });
 $("#btnSaveSettings").addEventListener("click", async () => {
-  const body = { ai_code: $("#setCode").value.trim(), target_finger_counts: Number($("#setTF").value) || 8000, target_grip_counts: Number($("#setTG").value) || 60000, counts_per_kg: S.cal };
+  const body = { ai_code: $("#setCode").value.trim(), target_finger_counts: Number($("#setTF").value) || null, target_grip_counts: Number($("#setTG").value) || null, counts_per_kg: S.cal };
   try { await api("/api/settings", { body }); toast("✔ Đã lưu cài đặt"); await loadSettings(); await refreshStatus(); } catch (err) { toast(err.message); }
 });
 $("#btnBackup").addEventListener("click", () => {

@@ -37,7 +37,8 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 # Java trên máy này không tạo được "ống" nội bộ trong TEMP -> chỉ thư mục tạm khác (lỗi "Unable to establish loopback connection")
 New-Item -ItemType Directory -Force .tmp | Out-Null
 $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=`"$PWD\.tmp`""
-npm run apk
+npm run sync
+cd android; .\gradlew.bat assembleDebug; cd ..
 Copy-Item android\app\build\outputs\apk\debug\app-debug.apk RehabBoardAI.apk
 ```
 

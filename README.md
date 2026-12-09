@@ -16,7 +16,8 @@ Màn hình TFT ILI9341 (320×240 ngang) hiển thị trực tiếp trên board.
 
 ## Thư mục
 - `Firmwave/`: code Arduino cho ESP32-S3.
-  - `REHABBOARD_WEB/`: firmware chính. Gửi số liệu qua Bluetooth LE và cáp USB, nhận lệnh từ web.
+  - `BanTapTay_V5/`: firmware cho bàn mới (sơ đồ `RehabBoard_Ket_noi.pdf`). Màn TFT + gửi số liệu qua cáp USB và Bluetooth LE cho web và app Android (giao thức 2, xem đầu file).
+  - `REHABBOARD_WEB/`: firmware cho bàn cũ. Gửi số liệu qua Bluetooth LE và cáp USB, nhận lệnh từ web.
   - `REHABBOARD_TEST_TONGHOP/`: test tất cả mô-đun trên màn TFT.
   - Các thư mục còn lại: test riêng từng mô-đun.
 - `web/`: web luyện tập (tĩnh, chạy trên Vercel). Nối board bằng Bluetooth hoặc USB ngay trong trình duyệt. Xem [web/README.md](web/README.md).
@@ -25,7 +26,7 @@ Màn hình TFT ILI9341 (320×240 ngang) hiển thị trực tiếp trên board.
 - `RehabBoard_Ket_noi_v2.pdf`: sơ đồ nối dây theo dây thực tế đã test. `RehabBoard_Ket_noi.pdf` là bản cũ.
 
 ## Triển khai
-1. Nạp `Firmwave/REHABBOARD_WEB` lên board (Arduino IDE → ESP32S3 Dev Module).
+1. Nạp firmware lên board (Arduino IDE → ESP32S3 Dev Module): bàn mới `Firmwave/BanTapTay_V5`, bàn cũ `Firmwave/REHABBOARD_WEB`.
    - Thư viện cần cài: Adafruit ILI9341, Adafruit GFX, U8g2_for_Adafruit_GFX, NimBLE-Arduino.
 2. Import repo này vào Vercel (Framework: Other; `vercel.json` đã cấu hình sẵn).
 3. Thêm biến môi trường `OPENAI_API_KEY` và `AI_ACCESS_CODE` (tuỳ chọn thêm `OPENAI_MODEL`), rồi Redeploy.
